@@ -1,0 +1,22 @@
+{
+  "name": "vall-pilot-clients",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Chrome extension and CLI for Pilot on vAll (https://pilot.vall.fyi).",
+  "homepage": "https://pilot.vall.fyi",
+  "repository": "github:vall-fyi/pilot",
+  "license": "MIT",
+  "author": "vAll (https://vall.fyi)",
+  "scripts": {
+    "build:ext": "bun extension/build.ts",
+    "build": "sh build.sh",
+    "check": "tsc --noEmit -p . && tsc --noEmit -p extension",
+    "pilot": "bun cli/pilot.ts"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "@types/chrome": "^0.0.287",
+    "typescript": "^7.0.2"
+  }
+}

@@ -1,0 +1,21 @@
+// The extension side of the Pilot protocol. Redaction is shared with the server.
+export { redactSensitiveData } from "./redaction"; // symlink to src/redaction.ts (a plain copy in the public repo)
+
+export type Command = { id: string; type: string; target?: { tabId?: number; frameId?: number; browserId?: string }; payload?: unknown; timeoutMs?: number };
+export type CommandResponse = { id: string; ok: boolean; result?: unknown; error?: { code: string; message: string; details?: unknown } };
+
+/** Commands allowed even when the target tab is NOT control-enabled (tab management + capture). */
+export const ALWAYS_ALLOWED = [
+  "tabs.list", "tabs.open", "tabs.close", "tabs.reload", "tabs.activate",
+  "tabs.getActive", "tabs.navigate", "tabs.goBack", "tabs.goForward", "tabs.captureVisible",
+  "console.getRecent", "console.clearRecent", "ui.notify",
+];
+
+export interface SelectedElement {
+  tag: string; id: string; classes: string[]; selector: string; xpath: string; innerText: string; outerHTML: string;
+  rect: { x: number; y: number; width: number; height: number }; attributes: Record<string, string>;
+}
+export interface ConsoleEvent {
+  level: "error" | "warning" | "info"; message: string; source?: string; line?: number; column?: number; stack?: string;
+  timestamp: string; tabId: number; url: string;
+}

@@ -1,0 +1,136 @@
+// Pilot extension service worker: one outbound WebSocket to Pilot (wss://pilot.vall.fyi/ws), authenticated by an
+// accounts API key in the hello message. Commands run through the allow-listed handlers in commandHandlers.ts.
+import { getSettings, saveSettings, httpBase, type Settings } from "../settings";
+import { dispatchCommand, recordings } from "./commandHandlers";
+import { setNetworkSink } from "./debuggerHandlers";
+import { loadEnabledTabs, setTabEnabled, isTabEnabled, enabledTabs } from "./storage";
+
+const VERSION = chrome.runtime.getManifest().version;
+const CAPABILITIES = ["tabs", "scripting", "screenshots", "page-extract", "element-picker", "basic-console", "basic-actions", "network"];
+type Status = { state: "connected" | "connecting" | "disconnected"; serverUrl: string; browserName: string; browserId?: string; lastError?: string; enabledTabs: number[] };
+
+let ws: WebSocket | null = null;
+let state: Status["state"] = "disconnected";
+let lastError: string | undefined;
+let serverBrowserId: string | undefined;
+let manualClose = false;
+let backoff = 1000;
+let heartbeat: ReturnType<typeof setInterval> | undefined;
+let retry: ReturnType<typeof setTimeout> | undefined;
+let settings: Settings;
+
+const status = (): Status => ({ state, serverUrl: settings?.serverUrl ?? "", browserName: settings?.browserName ?? "", browserId: serverBrowserId, lastError, enabledTabs: enabledTabs() });
+const emit = () => {
+  chrome.runtime.sendMessage({ kind: "status", status: status() }).catch(() => {});
+  chrome.action.setBadgeText({ text: state === "connected" ? "" : "off" }).catch(() => {});
+};
+
+async function connect() {
+  manualClose = false;
+  settings = await getSettings();
+  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
+  if (!settings.apiKey) { lastError = "Add your Pilot API key in the extension options."; state = "disconnected"; return emit(); }
+  state = "connecting"; lastError = undefined; emit();
+  let sock: WebSocket;
+  try { sock = new WebSocket(settings.serverUrl); } catch (e) { lastError = String(e); state = "disconnected"; emit(); return scheduleRetry(); }
+  ws = sock;
+  sock.onopen = () => sock.send(JSON.stringify({ type: "hello", browserId: settings.browserId, browserName: settings.browserName, extensionVersion: VERSION, token: settings.apiKey, capabilities: CAPABILITIES }));
+  sock.onmessage = (ev) => onMessage(String(ev.data));
+  sock.onerror = () => { lastError = lastError ?? "Couldn't reach Pilot."; };
+  sock.onclose = (ev) => {
+    clearInterval(heartbeat);
+    if (ws === sock) ws = null;
+    state = "disconnected";
+    // 4001 = bad/revoked key, 4003 = key can't connect: retrying won't help until the key changes.
+    if (ev.code === 4001 || ev.code === 4003) { manualClose = true; lastError = ev.reason || lastError; }
+    emit();
+    if (!manualClose) scheduleRetry();
+  };
+}
+function disconnect() {
+  manualClose = true;
+  clearTimeout(retry); clearInterval(heartbeat);
+  try { ws?.close(); } catch {}
+  ws = null; state = "disconnected"; emit();
+}
+function scheduleRetry() {
+  if (manualClose) return;
+  clearTimeout(retry);
+  retry = setTimeout(connect, backoff);
+  backoff = Math.min(backoff * 2, 30_000);
+}
+const send = (m: unknown) => { if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m)); };
+
+async function onMessage(raw: string) {
+  let msg: any; try { msg = JSON.parse(raw); } catch { return; }
+  if (msg.type === "hello.ack") {
+    if (msg.ok) {
+      state = "connected"; serverBrowserId = msg.browserId; backoff = 1000;
+      clearInterval(heartbeat); heartbeat = setInterval(() => send({ type: "ping", t: Date.now() }), 20_000);
+    } else { lastError = msg.error ?? "Pilot refused the connection."; manualClose = true; }
+    return emit();
+  }
+  if (msg.type === "command" && msg.command) send(await dispatchCommand(msg.command));
+}
+
+setNetworkSink((e) => send({ type: "event", event: "network", data: e }));
+(async () => { await loadEnabledTabs(); connect(); })();
+chrome.runtime.onStartup?.addListener(() => connect());
+// MV3 service workers sleep; an alarm wakes it to reconnect if the socket dropped.
+chrome.alarms.create("pilot-keepalive", { periodInMinutes: 1 });
+chrome.alarms.onAlarm.addListener(() => { if (!manualClose && state === "disconnected") connect(); });
+
+// Console hook in the page's MAIN world (static file; bundlers can't target that world).
+chrome.scripting.getRegisteredContentScripts({ ids: ["pilot-main-hook"] })
+  .then((x) => x.length ? null : chrome.scripting.registerContentScripts([{ id: "pilot-main-hook", js: ["mainWorldHook.js"], matches: ["<all_urls>"], runAt: "document_start", world: "MAIN", persistAcrossSessions: true }]))
+  .catch((e) => console.warn("main-world hook registration failed", e));
+chrome.tabs.onRemoved.addListener((tabId) => { setTabEnabled(tabId, false); });
+
+/** Save a finished recording to Pilot as a workflow (REST, same API key). */
+async function saveRecording(name: string, steps: unknown[]) {
+  const r = await fetch(`${httpBase(settings.serverUrl)}/api/v1/workflows`, {
+    method: "POST", headers: { authorization: `Bearer ${settings.apiKey}`, "content-type": "application/json" },
+    body: JSON.stringify({ name, steps: steps.map(({ at: _at, ...s }: any) => s) }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j?.error?.message ?? `HTTP ${r.status}`);
+  return j.workflow;
+}
+
+chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
+  // Content-script events.
+  if (msg?.kind === "workflowStep") { const t = sender.tab?.id; if (t !== undefined && recordings.has(t)) recordings.get(t)!.push(msg.step); return; }
+  if (msg?.kind === "recorderQuery") { sendResponse({ recording: sender.tab?.id !== undefined && recordings.has(sender.tab.id) }); return true; }
+  if (msg?.kind === "consoleEvent") { send({ type: "event", event: "console", data: { ...msg.event, tabId: sender.tab?.id ?? -1 } }); return; }
+  if (msg?.kind === "elementPicked" || msg?.kind === "pickerCancelled") return;
+  // Popup / options requests.
+  ui(msg).then(sendResponse).catch((e) => sendResponse({ ok: false, error: String(e?.message ?? e) }));
+  return true;
+});
+
+async function activeTab() { const [t] = await chrome.tabs.query({ active: true, currentWindow: true }); return t; }
+async function ui(req: any): Promise<{ ok: boolean; data?: unknown; error?: string }> {
+  switch (req?.kind) {
+    case "getStatus": settings = settings ?? await getSettings(); return { ok: true, data: status() };
+    case "getSettings": return { ok: true, data: await getSettings() };
+    case "saveSettings": { const s = await saveSettings(req.settings); disconnect(); await connect(); return { ok: true, data: s }; }
+    case "connect": await connect(); return { ok: true, data: status() };
+    case "disconnect": disconnect(); return { ok: true, data: status() };
+    case "getActiveTab": { const t = await activeTab(); return { ok: true, data: t ? { id: t.id, url: t.url, title: t.title, enabled: t.id ? isTabEnabled(t.id) : false, recording: t.id ? recordings.has(t.id) : false } : null }; }
+    case "setTabEnabled": await setTabEnabled(req.tabId, req.enabled); emit(); return { ok: true };
+    case "startRecording": {
+      const t = await activeTab();
+      const r = await dispatchCommand({ id: `local_${Date.now()}`, type: "page.startRecorder", target: { tabId: t?.id } });
+      return r.ok ? { ok: true } : { ok: false, error: r.error?.message };
+    }
+    case "stopRecording": {
+      const t = await activeTab();
+      const r = await dispatchCommand({ id: `local_${Date.now()}`, type: "page.stopRecorder", target: { tabId: t?.id } });
+      if (!r.ok) return { ok: false, error: r.error?.message };
+      const steps = (r.result as any)?.steps ?? [];
+      if (!steps.length) return { ok: false, error: "Nothing was recorded." };
+      return { ok: true, data: await saveRecording(String(req.name || "Recorded workflow"), steps) };
+    }
+    default: return { ok: false, error: "unknown request" };
+  }
+}

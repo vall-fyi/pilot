@@ -1,0 +1,14 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Pilot</title><link rel="stylesheet" href="ui.css"></head>
+<body style="width:320px">
+<header><img src="icons/icon48.png" alt="" width="24" height="24"><b>Pilot</b><span id="state" class="badge">…</span></header>
+<p id="err" class="err" hidden></p>
+<section><p class="muted" id="server"></p>
+<div class="row"><button id="connect">Connect</button><button id="disconnect" class="ghost">Disconnect</button></div></section>
+<section><label class="check"><input type="checkbox" id="control"> <span>Enable control on this tab</span></label>
+<p class="muted small" id="tab"></p></section>
+<section><b>Record a workflow</b><p class="muted small">Click through the page; clicks, typing and navigation are saved to Pilot. Passwords never are.</p>
+<div id="recIdle"><button id="rec">Start recording</button></div>
+<div id="recOn" hidden><input id="name" placeholder="Workflow name" maxlength="80"><button id="stop">Stop and save</button></div>
+<p id="recMsg" class="muted small"></p></section>
+<footer><a href="options.html" target="_blank">Options</a> · <a href="https://pilot.vall.fyi" target="_blank">Open Pilot</a></footer>
+<script src="popup.js"></script></body></html>
