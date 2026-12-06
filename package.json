@@ -3,7 +3,7 @@
   "version": "2.0.0",
   "private": true,
   "type": "module",
-  "description": "Chrome extension and CLI for Pilot on vAll (https://pilot.vall.fyi).",
+  "description": "Chrome extension for Pilot on vAll (https://pilot.vall.fyi).",
   "homepage": "https://pilot.vall.fyi",
   "repository": "github:vall-fyi/pilot",
   "license": "MIT",
@@ -11,8 +11,7 @@
   "scripts": {
     "build:ext": "bun extension/build.ts",
     "build": "sh build.sh",
-    "check": "tsc --noEmit -p . && tsc --noEmit -p extension",
-    "pilot": "bun cli/pilot.ts"
+    "check": "tsc --noEmit -p extension"
   },
   "devDependencies": {
     "@types/bun": "^1.4.5",
