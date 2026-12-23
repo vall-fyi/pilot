@@ -1,13 +1,18 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Pilot options</title><link rel="stylesheet" href="ui.css"></head>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Pilot options</title><link rel="stylesheet" href="ui.css"><link rel="stylesheet" href="./ui/v1/controls.css"></head>
 <body class="opts"><header><img src="icons/icon48.png" alt="" width="28" height="28"><b>Pilot options</b></header>
+<section><label for="profile">Connection profile</label>
+<div class="row"><select id="profile" class="profile"></select><button type="button" id="addProfile" class="ghost">Add</button><button type="button" id="delProfile" class="ghost">Delete</button></div>
+<p class="muted small">Each profile is a Pilot server (or organization) with its own key; switch between them here or in the popup.</p></section>
 <form id="f">
+<label for="profileName">Profile name</label><input id="profileName" maxlength="40" required>
 <label for="apiKey">API key</label><input id="apiKey" type="password" autocomplete="off" placeholder="vk_live_…" required>
-<p class="muted small">Create an <b>Extension</b> key in Pilot → API &amp; CLI. It can connect this browser and save recordings, nothing else.</p>
+<p class="muted small">Create an <b>Extension key</b> in Pilot → Settings → API keys. It connects this browser, saves recordings and runs the agent from the side panel on this browser only.</p>
 <label for="browserName">Browser name</label><input id="browserName" maxlength="80" required>
 <label for="serverUrl">Server</label><input id="serverUrl" required>
 <p class="muted small" id="warn" hidden>Use a wss:// address: a key sent over plain ws:// is a published key.</p>
 <label class="check"><input type="checkbox" id="trustedInput"> <span>Trusted input (clicks and typing through the Chrome debugger; shows a banner)</span></label>
-<label class="check"><input type="checkbox" id="enableDebugger"> <span>Network capture and deep console</span></label>
+<label class="check"><input type="checkbox" id="enableDebugger"> <span>Network capture and mocking, deep console</span></label>
 <label class="check"><input type="checkbox" id="notifications"> <span>Desktop notifications when the agent needs approval</span></label>
 <div class="row"><button>Save and connect</button><span id="saved" class="muted"></span></div>
-</form><script src="options.js"></script></body></html>
+<p class="muted small">Side panel shortcut: Ctrl/⌘+Shift+U (change it at chrome://extensions/shortcuts).</p>
+</form><script src="./ui/v1/controls.js"></script><script src="options.js"></script></body></html>

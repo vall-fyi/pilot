@@ -35,3 +35,19 @@ export async function captureVisible(_payload: any, tabId?: number) {
     throw Object.assign(new Error(`Screenshot failed: ${(e as Error).message}`), { code: "SCREENSHOT_FAILED" });
   }
 }
+
+/** Live view: one small JPEG of the tab (not stored, sent straight to the person watching on pilot.vall.fyi). */
+export async function captureFrame(payload: any, tabId?: number) {
+  const id = await resolveTabId(tabId);
+  const tab = await chrome.tabs.get(id);
+  if (!tab.active) await chrome.tabs.update(id, { active: true });
+  const viewport = await viewportMetrics(id);
+  const quality = Math.min(Math.max(Number(payload?.quality) || 55, 20), 85);
+  try {
+    const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality });
+    return { mimeType: "image/jpeg", dataUrl, url: tab.url, title: tab.title, viewport,
+      imageWidth: viewport && Math.round(viewport.width * viewport.dpr), imageHeight: viewport && Math.round(viewport.height * viewport.dpr), timestamp: new Date().toISOString() };
+  } catch (e) {
+    throw Object.assign(new Error(`Screenshot failed: ${(e as Error).message}`), { code: "SCREENSHOT_FAILED" });
+  }
+}

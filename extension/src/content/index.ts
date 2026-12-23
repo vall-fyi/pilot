@@ -47,6 +47,7 @@ async function handle(type: string, payload: any): Promise<unknown> {
     case "page.getSelectedElement": return lastSelected;
 
     case "page.startElementPicker":
+      lastSelected = null; // getSelectedElement answers null until this pick lands (the CLI's picker polls it)
       startPicker(
         (el) => { lastSelected = el; chrome.runtime.sendMessage({ kind: "elementPicked", element: el }).catch(() => {}); },
         () => chrome.runtime.sendMessage({ kind: "pickerCancelled" }).catch(() => {}),

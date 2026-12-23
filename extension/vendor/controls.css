@@ -1,0 +1,160 @@
+/* vAll form controls (ui.vall.fyi/ui/v1/controls.css): select listbox, multi-select box, slider, progress, datalist combobox, file/date/color/check fields.
+ * app.css imports it; shell.js links it on pages without app.css. Behaviour: shell.js "form controls". Spec: vall.fyi/design/components.md */
+
+/* ---- select: the native <select> stays the visible box (app.css styles it); a click opens this listbox ---- */
+.v-lb-pop{position:fixed;inset:auto;margin:0;padding:4px;display:flex;flex-direction:column;gap:4px;min-width:180px;max-width:calc(100vw - 16px);
+  background:var(--surface,#fff);color:var(--text,#18181b);border:1px solid var(--border,#e4e4e7);border-radius:var(--r-md,8px);
+  box-shadow:var(--shadow-dialog,0 8px 24px rgba(0,0,0,.18));font:var(--fs-14,14px)/1.4 var(--font-body,system-ui,sans-serif);overflow:hidden}
+.v-lb-pop:not(:popover-open){display:none}
+.v-lb-pop::backdrop{background:transparent}
+.v-lb-head{display:none}
+.v-lb-q{flex:none;width:100%;height:34px;padding:0 10px;font:inherit;color:inherit;background:var(--surface-2,#f4f4f5);border:1px solid var(--border,#e4e4e7);
+  border-radius:var(--r-sm,6px);box-shadow:none;outline:none}
+.v-lb-q:focus{border-color:var(--focus,#2563eb);box-shadow:0 0 0 3px color-mix(in srgb,var(--focus,#2563eb) 22%,transparent)}
+.v-lb{flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;outline:none}
+.v-lb-gh{padding:8px 8px 4px;font-size:var(--fs-12,12px);font-weight:600;color:var(--text-muted,#71717a);overflow-wrap:anywhere}
+.v-opt{display:flex;gap:10px;align-items:center;min-height:34px;padding:6px 8px;border-radius:var(--r-sm,6px);cursor:pointer;overflow-wrap:anywhere;user-select:none}
+.v-opt-t{flex:1;min-width:0;display:grid}
+.v-opt-d{font-size:var(--fs-12,12px);color:var(--text-muted,#71717a)}
+.v-opt img{flex:none;width:20px;height:20px;border-radius:4px;object-fit:cover}
+.v-opt::after{content:"";flex:none;width:16px;height:16px}
+.v-opt[aria-selected=true]::after{background:var(--accent,#18181b);-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center/14px no-repeat;
+  mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center/14px no-repeat}
+.v-lb[aria-multiselectable=true] .v-opt::after{display:none}
+.v-lb[aria-multiselectable=true] .v-opt::before{content:"";flex:none;width:16px;height:16px;border:1.5px solid var(--text-muted,#71717a);border-radius:4px;box-sizing:border-box}
+.v-lb[aria-multiselectable=true] .v-opt[aria-selected=true]::before{border-color:var(--accent,#18181b);background:var(--accent,#18181b) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center/12px no-repeat}
+.v-opt[aria-selected=true]{font-weight:600;background:color-mix(in srgb,var(--app-accent,var(--accent,#2563eb)) 9%,transparent)}
+.v-opt.active{background:var(--surface-2,#f4f4f5);outline:2px solid var(--focus,#2563eb);outline-offset:-2px}
+@media (hover:hover){.v-opt:hover{background:var(--surface-2,#f4f4f5)}}
+.v-opt[aria-disabled=true]{opacity:.45;cursor:default;background:none}
+.v-lb-empty{padding:8px;color:var(--text-muted,#71717a);font-size:var(--fs-13,13px)}
+.v-lb-foot{display:none}
+select[aria-expanded=true]{border-color:var(--focus,#2563eb)}
+/* phones: a bottom sheet */
+.v-lb-pop.sheet{left:0!important;right:0!important;bottom:0!important;top:auto!important;width:auto!important;max-width:none;max-height:min(70dvh,560px)!important;
+  padding:8px 12px calc(12px + env(safe-area-inset-bottom));border-radius:var(--r-lg,12px) var(--r-lg,12px) 0 0;border-bottom:0}
+.v-lb-pop.sheet::backdrop{background:rgb(0 0 0/40%)}
+.v-lb-pop.sheet .v-lb-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:4px 4px 6px;font-weight:600}
+.v-lb-pop.sheet .v-lb-head::before{content:"";position:absolute;top:6px;left:50%;width:36px;height:4px;margin-left:-18px;border-radius:2px;background:var(--border,#e4e4e7)}
+.v-lb-pop.sheet .v-lb-head{padding-top:12px}
+.v-lb-pop.sheet .v-opt{min-height:44px}
+.v-lb-pop.sheet .v-lb-q{height:40px;font-size:16px}
+.v-lb-pop.sheet .v-lb-foot{display:flex;justify-content:flex-end;padding-top:4px}
+.v-lb-x{display:inline-grid;place-items:center;min-width:40px;min-height:40px;border:0;background:none;color:var(--text-muted,#71717a);font:inherit;font-size:20px;cursor:pointer;border-radius:var(--r-sm,6px)}
+
+/* ---- select multiple: the native one is hidden, this box shows the picks ---- */
+.v-msel-native{position:absolute!important;width:1px!important;height:1px!important;min-height:0!important;padding:0!important;margin:0!important;border:0!important;opacity:0!important;pointer-events:none!important;overflow:hidden}
+.v-msel{display:flex;flex-wrap:wrap;gap:6px;align-items:center;width:100%;max-width:100%;min-height:38px;padding:4px 34px 4px 8px;font:inherit;font-weight:400;color:var(--text,#18181b);
+  background:var(--surface,#fff) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2371717A' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 10px center;
+  border:1px solid var(--border,#e4e4e7);border-radius:var(--control-radius,9px);box-shadow:var(--shadow);cursor:pointer;text-align:left}
+.v-msel:focus{outline:none;border-color:var(--focus,#2563eb);box-shadow:0 0 0 3px color-mix(in srgb,var(--focus,#2563eb) 22%,transparent)}
+.v-msel[aria-disabled=true]{opacity:.55;cursor:default}
+.v-msel .ph{color:var(--text-muted,#71717a);padding:0 4px}
+.v-chip{display:inline-flex;align-items:center;gap:2px;max-width:100%;padding:2px 4px 2px 8px;border-radius:999px;background:var(--surface-2,#f4f4f5);
+  border:1px solid var(--border,#e4e4e7);font-size:var(--fs-13,13px);line-height:20px;overflow-wrap:anywhere}
+.v-chip button{display:inline-grid;place-items:center;width:22px;height:22px;border:0;border-radius:50%;background:none;color:var(--text-muted,#71717a);cursor:pointer;font-size:16px;line-height:1;padding:0}
+.v-chip button:hover{background:var(--border,#e4e4e7);color:var(--text,#18181b)}
+@media (pointer:coarse){.v-msel{min-height:40px}.v-chip button{width:30px;height:30px}.v-opt{min-height:44px}}
+
+/* ---- slider: native input[type=range], restyled; shell.js keeps --v-fill and the value bubble ---- */
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:24px;margin:0;padding:0;border:0;box-shadow:none;background:transparent;cursor:pointer;vertical-align:middle;
+  --v-th:18px;--v-fill:0%;--v-track:var(--surface-2,#e4e4e7);--v-on:var(--app-accent,var(--accent,#18181b))}
+input[type=range]:focus{outline:none;box-shadow:none}
+input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:999px;border:0;
+  background:var(--v-marks,linear-gradient(transparent,transparent)),linear-gradient(var(--v-on),var(--v-on)) 0/var(--v-fill) 100% no-repeat,var(--v-track);
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--border,#d4d4d8) 70%,transparent)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;box-sizing:border-box;width:18px;height:18px;margin-top:-6px;border-radius:50%;background:var(--surface,#fff);
+  border:2px solid var(--v-on);box-shadow:0 1px 3px rgba(0,0,0,.25);transition:transform var(--dur-fast,120ms)}
+input[type=range]::-moz-range-track{height:6px;border-radius:999px;background:var(--v-marks,linear-gradient(transparent,transparent)),var(--v-track);border:0}
+input[type=range]::-moz-range-progress{height:6px;border-radius:999px;background:var(--v-on)}
+input[type=range]::-moz-range-thumb{box-sizing:border-box;width:18px;height:18px;border-radius:50%;background:var(--surface,#fff);border:2px solid var(--v-on);box-shadow:0 1px 3px rgba(0,0,0,.25)}
+input[type=range]:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 4px color-mix(in srgb,var(--focus,#2563eb) 30%,transparent)}
+input[type=range]:focus-visible::-moz-range-thumb{box-shadow:0 0 0 4px color-mix(in srgb,var(--focus,#2563eb) 30%,transparent)}
+input[type=range]:active::-webkit-slider-thumb{transform:scale(1.12)}
+input[type=range]:disabled{opacity:.5;cursor:default}
+@media (pointer:coarse){input[type=range]{height:36px;--v-th:24px}input[type=range]::-webkit-slider-thumb{width:24px;height:24px;margin-top:-9px}input[type=range]::-moz-range-thumb{width:24px;height:24px}}
+.v-range-tip{position:fixed;inset:auto;margin:0;padding:2px 8px;border:0;border-radius:6px;background:var(--text,#18181b);color:var(--bg,#fff);
+  font:600 12px/18px var(--font-body,system-ui,sans-serif);font-variant-numeric:tabular-nums;pointer-events:none;white-space:nowrap;transform:translate(-50%,-100%)}
+.v-range-tip:not(:popover-open){display:none}
+
+/* ---- progress: <progress> inside .v-progress (sdk progress()) ---- */
+progress{-webkit-appearance:none;appearance:none;display:block;width:100%;height:8px;border:0;border-radius:999px;overflow:hidden;
+  background:var(--surface-2,#e4e4e7);color:var(--v-tone,var(--app-accent,var(--accent,#18181b)));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--border,#d4d4d8) 60%,transparent)}
+progress::-webkit-progress-bar{background:transparent}
+progress::-webkit-progress-value{background:var(--v-tone,var(--app-accent,var(--accent,#18181b)));border-radius:999px;transition:width .3s var(--ease,ease)}
+progress::-moz-progress-bar{background:var(--v-tone,var(--app-accent,var(--accent,#18181b)));border-radius:999px}
+progress:indeterminate{background:linear-gradient(90deg,transparent,var(--v-tone,var(--app-accent,var(--accent,#18181b))),transparent) 0 0/40% 100% no-repeat,var(--surface-2,#e4e4e7);
+  animation:v-indet 1.2s linear infinite}
+progress:indeterminate::-moz-progress-bar{background:transparent}
+@keyframes v-indet{from{background-position:-40% 0,0 0}to{background-position:140% 0,0 0}}
+.v-progress{display:grid;gap:6px;min-width:0}
+.v-progress-h{display:flex;justify-content:space-between;align-items:baseline;gap:12px;font-size:var(--fs-13,13px);color:var(--text-muted,#71717a);min-width:0}
+.v-progress-h>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.v-progress-h>b{flex:none;font-weight:500;color:var(--text,#18181b);font-variant-numeric:tabular-nums}
+.v-progress.sm progress,progress.sm{height:4px}
+.v-progress.lg progress,progress.lg{height:12px}
+.v-progress.ok,progress.ok{--v-tone:var(--success,#16a34a)}
+.v-progress.warn,progress.warn{--v-tone:var(--warning,#d97706)}
+.v-progress.danger,progress.danger{--v-tone:var(--danger,#dc2626)}
+@media (prefers-reduced-motion:reduce){progress:indeterminate{animation-duration:3s}progress::-webkit-progress-value{transition:none}}
+
+/* ---- closed select a page's form reset turned back into the browser control (controls.js adds .v-sel-chev; :not(#…) outranks id-scoped resets) ---- */
+select.v-sel-chev:not(#v-none){-webkit-appearance:none;appearance:none;padding-right:28px;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2371717A' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;background-position:right 8px center;background-size:16px}
+@media (forced-colors:active){select.v-sel-chev:not(#v-none){-webkit-appearance:auto;appearance:auto;background-image:none;padding-right:revert}}
+
+/* ---- datalist combobox (controls.js): suggestions popover under the field ---- */
+.v-dl .v-opt::after{display:none}
+.v-dl .v-lb{max-height:inherit}
+
+/* ---- checkbox / radio: native inputs, kit accent + focus ring (low specificity so app rules win) ---- */
+:where(input[type=checkbox],input[type=radio]){accent-color:var(--app-accent,var(--accent,#18181b));cursor:pointer}
+:where(input[type=checkbox],input[type=radio]):disabled{cursor:default}
+:where(input[type=checkbox],input[type=radio]):focus-visible{outline:2px solid var(--focus,#2563eb);outline-offset:2px}
+:where(label):has(>:where(input[type=checkbox],input[type=radio]):disabled){opacity:.6;cursor:default}
+
+/* ---- number ---- */
+:where(input[type=number]){font-variant-numeric:tabular-nums}
+
+/* ---- date and time: the same box as text fields; the native picker, typing and min/max stay ---- */
+:where(input[type=time],input[type=month],input[type=week]){height:38px;padding:0 12px;font:inherit;color:var(--text);background:var(--surface);
+  border:1px solid var(--border);border-radius:var(--control-radius,9px);box-shadow:var(--shadow)}
+:where(input[type=date],input[type=time],input[type=datetime-local],input[type=month],input[type=week]){font-variant-numeric:tabular-nums;min-width:0}
+:where(input[type=date],input[type=time],input[type=datetime-local],input[type=month],input[type=week]):focus{outline:none;border-color:var(--focus,#2563eb);box-shadow:0 0 0 3px color-mix(in srgb,var(--focus,#2563eb) 22%,transparent)}
+:where(input[type=date],input[type=time],input[type=datetime-local],input[type=month],input[type=week])::-webkit-calendar-picker-indicator{cursor:pointer;opacity:.65;padding:4px;margin-inline-end:-4px;border-radius:var(--r-sm,6px)}
+:where(input[type=date],input[type=time],input[type=datetime-local],input[type=month],input[type=week])::-webkit-calendar-picker-indicator:hover{opacity:1;background:var(--surface-2,#f4f4f5)}
+:where(input[type=date],input[type=time],input[type=datetime-local],input[type=month],input[type=week])::-webkit-datetime-edit-fields-wrapper{padding:0}
+
+/* ---- file: a consistent "Choose file" button; the name truncates; controls.js adds .v-file-x (clear) ---- */
+:where(input[type=file]){max-width:100%;min-width:0;font:inherit;font-size:var(--fs-13,13px);color:var(--text-muted,#71717a);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+:where(input[type=file])::file-selector-button{height:32px;margin-inline-end:10px;padding:0 12px;border:1px solid var(--border,#e4e4e7);border-radius:var(--control-radius,9px);
+  background:var(--surface,#fff);color:var(--text,#18181b);font:600 var(--fs-13,13px)/1 var(--font-body,system-ui,sans-serif);cursor:pointer;box-shadow:var(--shadow)}
+:where(input[type=file]):hover::file-selector-button{background:var(--surface-2,#f4f4f5)}
+:where(input[type=file]):focus-visible{outline:2px solid var(--focus,#2563eb);outline-offset:2px;border-radius:var(--control-radius,9px)}
+:where(input[type=file]):disabled::file-selector-button{opacity:.55;cursor:default}
+.v-file-x{display:inline-grid;place-items:center;width:28px;height:28px;margin-inline-start:4px;vertical-align:middle;border:0;border-radius:50%;background:none;
+  color:var(--text-muted,#71717a);font:inherit;font-size:18px;line-height:1;cursor:pointer}
+.v-file-x:hover{background:var(--surface-2,#f4f4f5);color:var(--text,#18181b)}
+.v-file-x[hidden]{display:none}
+@media (pointer:coarse){:where(input[type=file])::file-selector-button{height:40px}.v-file-x{width:40px;height:40px}}
+
+/* ---- color: the native input as a swatch (its spectrum/eyedropper stays) + hex field + copy ---- */
+:where(input[type=color].v-color){-webkit-appearance:none;appearance:none;width:38px;height:38px;flex:none;padding:3px;border:1px solid var(--border,#e4e4e7);border-radius:var(--control-radius,9px);
+  background:var(--surface,#fff);cursor:pointer;vertical-align:middle;box-shadow:var(--shadow)}
+:where(input[type=color].v-color)::-webkit-color-swatch-wrapper{padding:0}
+:where(input[type=color].v-color)::-webkit-color-swatch{border:0;border-radius:calc(var(--control-radius,9px) - 4px)}
+:where(input[type=color].v-color)::-moz-color-swatch{border:0;border-radius:calc(var(--control-radius,9px) - 4px)}
+:where(input[type=color].v-color):focus-visible{outline:2px solid var(--focus,#2563eb);outline-offset:2px}
+.v-color-x{display:inline-flex;align-items:center;gap:2px;margin-inline-start:8px;vertical-align:middle;max-width:100%}
+.v-color-x .v-hex{width:calc(7ch + 20px)!important;min-width:0;height:38px;padding:0 8px;font:var(--fs-13,13px)/1 var(--font-mono,ui-monospace,monospace);text-transform:lowercase}
+.v-color-x .v-hex[aria-invalid]{border-color:var(--danger,#dc2626)}
+.v-hex-copy{display:inline-grid;place-items:center;width:32px;height:32px;border:0;border-radius:var(--r-sm,6px);background:none;color:var(--text-muted,#71717a);cursor:pointer}
+.v-hex-copy::before{content:"";width:16px;height:16px;background:currentColor;
+  -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='9' y='9' width='13' height='13' rx='2'/%3E%3Cpath d='M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1'/%3E%3C/svg%3E") center/16px no-repeat;
+  mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='9' y='9' width='13' height='13' rx='2'/%3E%3Cpath d='M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1'/%3E%3C/svg%3E") center/16px no-repeat}
+.v-hex-copy[data-done]::before{-webkit-mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
+  mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E")}
+.v-hex-copy:hover{background:var(--surface-2,#f4f4f5);color:var(--text,#18181b)}
+@media (forced-colors:active){:where(input[type=color].v-color){-webkit-appearance:auto;appearance:auto}.v-hex-copy::before{background:ButtonText}}
+@media (pointer:coarse){.v-hex-copy{width:40px;height:40px}}

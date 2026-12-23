@@ -83,6 +83,9 @@ export async function cdpType(tabId: number, x: number, y: number, text: string,
   await send(tabId, "Input.insertText", { text });
 }
 
+/** Type into whatever has focus (live view takeover: click a field in the picture, then type). */
+export const cdpInsertText = (tabId: number, text: string) => send(tabId, "Input.insertText", { text });
+
 const KEYS: Record<string, { key: string; code: string; vk: number; text?: string }> = {
   Enter: { key: "Enter", code: "Enter", vk: 13, text: "\r" },
   Tab: { key: "Tab", code: "Tab", vk: 9 },

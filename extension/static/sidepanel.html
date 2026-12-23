@@ -1,0 +1,40 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Pilot</title><link rel="stylesheet" href="ui.css"><link rel="stylesheet" href="./ui/v1/controls.css"></head>
+<body class="panel">
+<header><img src="icons/icon48.png" alt="" width="22" height="22"><b>Pilot</b><span id="state" class="badge">…</span><a href="options.html" target="_blank" class="icon" title="Options" aria-label="Options">⚙</a></header>
+<p id="who" class="muted small"></p>
+<p id="err" class="err small" hidden></p>
+<section id="setup" hidden><p>Connect this browser to Pilot first: create an <b>Extension key</b> in Pilot → Settings → API keys and paste it in the options.</p>
+<a class="btn" href="options.html" target="_blank">Open options</a></section>
+<section id="tab" class="tabbar"><div class="tabinfo"><b id="tabTitle">No tab</b><span id="tabUrl" class="muted small"></span></div>
+<label class="check small"><input type="checkbox" id="control"> <span>Pilot may read and act on this tab</span></label></section>
+<nav class="views" role="tablist" aria-label="Panel"><button type="button" role="tab" data-view="chat" aria-selected="true">Chat</button><button type="button" role="tab" data-view="tools" aria-selected="false">Tools</button><button type="button" role="tab" data-view="console" aria-selected="false">Console <span id="errCount" class="count" hidden></span></button></nav>
+<div id="v-chat" class="view">
+<main id="chat" aria-live="polite"><div id="empty" class="empty muted"><p><b>Ask about this page or have Pilot do something on it.</b></p><p class="small">For example: “Summarize this page”, “Why is the Save button disabled?”, “Fill the form with my test data”. Type <code>/</code> for your saved prompts. Right-click text, links or images → Ask Pilot.</p></div></main>
+<div id="picked" class="chip" hidden><span>Selected: <code id="pickedSel"></code></span><button type="button" id="unpick" class="x" aria-label="Clear the selected element">×</button></div>
+<form id="composer">
+<div id="slash" class="slash" hidden role="listbox" aria-label="Saved prompts"></div>
+<textarea id="prompt" rows="3" placeholder="Ask Pilot… ( / for saved prompts)" aria-label="Message"></textarea>
+<div id="saveRow" class="row" hidden><input id="promptName" placeholder="name, e.g. summarize" maxlength="40" aria-label="Prompt name"><button type="button" id="savePromptOk" class="sm">Save</button><button type="button" id="savePromptCancel" class="ghost sm">Cancel</button></div>
+<div class="row wrap">
+<select id="mode" aria-label="What Pilot may do"><option value="read">Only read</option><option value="approve" selected>Ask before acting</option><option value="auto">Act on its own</option></select>
+<label class="check small"><input type="checkbox" id="shot"> <span>Screenshot</span></label>
+<span class="grow"></span>
+<button type="button" id="pick" class="ghost sm" title="Pick an element on the page for context">Pick</button>
+<button type="button" id="savePrompt" class="ghost sm" title="Save the text as a /prompt">Save /</button>
+<button type="button" id="stop" class="ghost sm" hidden>Stop</button>
+<button id="send" class="sm">Send</button></div>
+<div class="row small muted"><span id="usage" class="grow"></span><button type="button" id="newChat" class="link">New chat</button><a id="runLink" href="#" target="_blank" hidden>Open run</a></div>
+</form>
+</div>
+<div id="v-tools" class="view pad" hidden>
+<div class="row wrap tools"><button type="button" class="ghost sm" data-tool="page.extractText">Text</button><button type="button" class="ghost sm" data-tool="page.extractLinks">Links</button><button type="button" class="ghost sm" data-tool="page.extractForms">Forms</button><button type="button" class="ghost sm" data-tool="page.extractTables">Tables</button><button type="button" class="ghost sm" data-tool="page.extractMetadata">Metadata</button><button type="button" class="ghost sm" data-tool="tabs.captureVisible">Screenshot</button><button type="button" class="ghost sm" id="toolPick">Pick element</button></div>
+<div id="toolEl" class="card" hidden><div class="row"><b class="grow">Selected element</b><button type="button" id="toolAsk" class="sm">Ask about it</button></div><dl id="toolElList" class="kv small"></dl></div>
+<img id="toolShot" class="shot" alt="Screenshot of the tab" hidden>
+<div class="row small muted"><span id="toolInfo" class="grow"></span><button type="button" id="toolCopy" class="link" hidden>Copy</button></div>
+<pre id="toolOut" class="out" hidden></pre>
+</div>
+<div id="v-console" class="view pad" hidden>
+<div class="row small"><label class="check grow"><input type="checkbox" id="conErrors"> <span>Errors only</span></label><button type="button" id="conRefresh" class="ghost sm">Refresh</button><button type="button" id="conClear" class="ghost sm">Clear</button></div>
+<ol id="conList" class="con"></ol><p id="conEmpty" class="muted small">No console messages for this tab yet.</p>
+</div>
+<script src="./ui/v1/controls.js"></script><script src="sidepanel.js"></script></body></html>

@@ -5,11 +5,9 @@ export type Command = { id: string; type: string; target?: { tabId?: number; fra
 export type CommandResponse = { id: string; ok: boolean; result?: unknown; error?: { code: string; message: string; details?: unknown } };
 
 /** Commands allowed even when the target tab is NOT control-enabled (tab management + capture). */
-export const ALWAYS_ALLOWED = [
-  "tabs.list", "tabs.open", "tabs.close", "tabs.reload", "tabs.activate",
-  "tabs.getActive", "tabs.navigate", "tabs.goBack", "tabs.goForward", "tabs.captureVisible",
-  "console.getRecent", "console.clearRecent", "ui.notify",
-];
+/** Commands that don't act on one tab. Everything else needs the tab's Control toggle (or a tab Pilot opened).
+ *  tabs.list / tabs.getActive answer for every tab, but only shared tabs show their URL and title. */
+export const ALWAYS_ALLOWED = ["tabs.list", "tabs.open", "tabs.getActive", "ui.notify"];
 
 export interface SelectedElement {
   tag: string; id: string; classes: string[]; selector: string; xpath: string; innerText: string; outerHTML: string;

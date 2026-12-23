@@ -100,7 +100,8 @@ export function pressKey(selector: string | undefined, key: string) {
   return { pressed: key, submittedForm: submitted };
 }
 
-export function scroll(payload: { selector?: string; x?: number; y?: number; toBottom?: boolean }) {
+export function scroll(payload: { selector?: string; x?: number; y?: number; dy?: number; toBottom?: boolean }) {
+  if (Number.isFinite(Number(payload.dy)) && payload.dy) { window.scrollBy({ top: Number(payload.dy), behavior: "instant" as ScrollBehavior }); return { scrolledBy: Number(payload.dy), y: window.scrollY }; }
   if (payload.selector) { find(payload.selector).scrollIntoView({ block: "center", behavior: "smooth" }); return { scrolledTo: payload.selector }; }
   if (payload.toBottom) { window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" }); return { scrolledToBottom: true }; }
   window.scrollTo({ left: payload.x ?? window.scrollX, top: payload.y ?? window.scrollY, behavior: "smooth" });

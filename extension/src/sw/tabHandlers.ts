@@ -19,9 +19,27 @@ export const tabHandlers: Record<string, (payload: any, tabId?: number) => Promi
   "tabs.close": async (p, tabId) => { const id = await resolveTabId(tabId ?? p?.tabId); await chrome.tabs.remove(id); return { closed: id }; },
   "tabs.reload": async (p, tabId) => { const id = await resolveTabId(tabId ?? p?.tabId); await chrome.tabs.reload(id, { bypassCache: !!p?.bypassCache }); return { reloaded: id }; },
   "tabs.activate": async (p, tabId) => { const id = await resolveTabId(tabId ?? p?.tabId); const t = await chrome.tabs.update(id, { active: true }); return tabInfo(t!); },
-  "tabs.navigate": async (p, tabId) => { const id = await resolveTabId(tabId); const t = await chrome.tabs.update(id, { url: p.url }); return tabInfo(t!); },
+  // Answers once the page has loaded (or after 15 s), so the next step finds the new page and its content script.
+  "tabs.navigate": async (p, tabId) => { const id = await resolveTabId(tabId); const w = loaded(id); await chrome.tabs.update(id, { url: p.url }); return tabInfo(await w); },
   "tabs.goBack": async (p, tabId) => { const id = await resolveTabId(tabId); await chrome.tabs.goBack(id); return { ok: true }; },
   "tabs.goForward": async (p, tabId) => { const id = await resolveTabId(tabId); await chrome.tabs.goForward(id); return { ok: true }; },
 };
+
+/** The tab once its load is complete (status "complete" after the navigation started), at most `ms` later. */
+function loaded(id: number, ms = 15_000): Promise<chrome.tabs.Tab> {
+  return new Promise((resolve) => {
+    let started = false;
+    let done = false;
+    const finish = async () => { if (done) return; done = true; clearTimeout(t); chrome.tabs.onUpdated.removeListener(on); resolve(await chrome.tabs.get(id)); };
+    const on = (tid: number, ch: chrome.tabs.TabChangeInfo) => {
+      if (tid !== id) return;
+      if (ch.status === "loading") started = true;
+      if (ch.status === "complete" && started) void finish();
+    };
+    const t = setTimeout(() => void finish(), ms);
+    setTimeout(() => { if (!started) void finish(); }, 1500); // same-document (#hash) navigations never load
+    chrome.tabs.onUpdated.addListener(on);
+  });
+}
 
 export { resolveTabId };

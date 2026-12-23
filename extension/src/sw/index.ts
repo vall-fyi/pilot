@@ -1,9 +1,10 @@
 // Pilot extension service worker: one outbound WebSocket to Pilot (wss://pilot.vall.fyi/ws), authenticated by an
 // accounts API key in the hello message. Commands run through the allow-listed handlers in commandHandlers.ts.
-import { getSettings, saveSettings, httpBase, type Settings } from "../settings";
+import { getSettings, saveSettings, httpBase, addProfile, switchProfile, deleteProfile, type Settings } from "../settings";
 import { dispatchCommand, recordings } from "./commandHandlers";
 import { setNetworkSink } from "./debuggerHandlers";
-import { loadEnabledTabs, setTabEnabled, isTabEnabled, enabledTabs } from "./storage";
+import { prefillFor } from "../panelText";
+import { loadEnabledTabs, loadHosted, setTabEnabled, isTabEnabled, enabledTabs, HOSTED_KEY } from "./storage";
 
 const VERSION = chrome.runtime.getManifest().version;
 const CAPABILITIES = ["tabs", "scripting", "screenshots", "page-extract", "element-picker", "basic-console", "basic-actions", "network"];
@@ -74,7 +75,9 @@ async function onMessage(raw: string) {
 }
 
 setNetworkSink((e) => send({ type: "event", event: "network", data: e }));
-(async () => { await loadEnabledTabs(); connect(); })();
+(async () => { await loadEnabledTabs(); await loadHosted(); connect(); })();
+// A hosted browser's runner writes its settings once Chromium is up: connect with them right away.
+chrome.storage.onChanged.addListener((ch, area) => { if (area === "local" && ch[HOSTED_KEY]?.newValue === true) { disconnect(); connect(); } });
 chrome.runtime.onStartup?.addListener(() => connect());
 // MV3 service workers sleep; an alarm wakes it to reconnect if the socket dropped.
 chrome.alarms.create("pilot-keepalive", { periodInMinutes: 1 });
@@ -84,7 +87,35 @@ chrome.alarms.onAlarm.addListener(() => { if (!manualClose && state === "disconn
 chrome.scripting.getRegisteredContentScripts({ ids: ["pilot-main-hook"] })
   .then((x) => x.length ? null : chrome.scripting.registerContentScripts([{ id: "pilot-main-hook", js: ["mainWorldHook.js"], matches: ["<all_urls>"], runAt: "document_start", world: "MAIN", persistAcrossSessions: true }]))
   .catch((e) => console.warn("main-world hook registration failed", e));
-chrome.tabs.onRemoved.addListener((tabId) => { setTabEnabled(tabId, false); });
+chrome.tabs.onRemoved.addListener((tabId) => { setTabEnabled(tabId, false); chrome.storage.session.remove(`pilot:chat:${tabId}`).catch(() => {}); });
+
+// ---- side panel: the toolbar button keeps its popup; the panel opens from the popup, the shortcut and the context menu ----
+chrome.sidePanel?.setPanelBehavior?.({ openPanelOnActionClick: false }).catch(() => {});
+const MENUS: [string, string, chrome.contextMenus.ContextType][] = [
+  ["pilot-ask-selection", 'Ask Pilot about "%s"', "selection"], ["pilot-ask-link", "Ask Pilot about this link", "link"],
+  ["pilot-ask-image", "Ask Pilot about this image", "image"], ["pilot-ask-page", "Ask Pilot about this page", "page"],
+];
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.contextMenus?.removeAll(() => {
+    for (const [id, title, ctx] of MENUS) chrome.contextMenus.create({ id, title, contexts: [ctx] }, () => void chrome.runtime.lastError);
+  });
+});
+async function openPanel(tab?: chrome.tabs.Tab) {
+  // Must run in the gesture's turn: no await before open().
+  if (tab?.windowId != null) await chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {});
+}
+chrome.contextMenus?.onClicked.addListener((info, tab) => {
+  if (!String(info.menuItemId).startsWith("pilot-ask-")) return;
+  const p = openPanel(tab);
+  const prefill = { text: prefillFor(info), tabId: tab?.id ?? null, at: Date.now() };
+  chrome.storage.session.set({ "pilot:prefill": prefill }).then(() => p).then(() => chrome.runtime.sendMessage({ kind: "prefill", prefill }).catch(() => {}));
+});
+// Keyboard shortcut (Ctrl/⌘+Shift+U by default; chrome://extensions/shortcuts) opens the panel.
+chrome.commands?.onCommand.addListener((command, tab) => {
+  if (command !== "open-side-panel") return;
+  if (tab) { void openPanel(tab); return; }
+  chrome.windows.getLastFocused().then((w) => { if (w.id != null) return chrome.sidePanel.open({ windowId: w.id }); }).catch(() => {});
+});
 
 /** Save a finished recording to Pilot as a workflow (REST, same API key). */
 async function saveRecording(name: string, steps: unknown[]) {
@@ -102,12 +133,13 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
   if (msg?.kind === "workflowStep") { const t = sender.tab?.id; if (t !== undefined && recordings.has(t)) recordings.get(t)!.push(msg.step); return; }
   if (msg?.kind === "recorderQuery") { sendResponse({ recording: sender.tab?.id !== undefined && recordings.has(sender.tab.id) }); return true; }
   if (msg?.kind === "consoleEvent") { send({ type: "event", event: "console", data: { ...msg.event, tabId: sender.tab?.id ?? -1 } }); return; }
-  if (msg?.kind === "elementPicked" || msg?.kind === "pickerCancelled") return;
+  if (msg?.kind === "elementPicked" || msg?.kind === "pickerCancelled" || msg?.kind === "prefill" || msg?.kind === "status") return; // for the side panel
   // Popup / options requests.
   ui(msg).then(sendResponse).catch((e) => sendResponse({ ok: false, error: String(e?.message ?? e) }));
   return true;
 });
 
+const PANEL_TOOLS = ["page.extractText", "page.extractLinks", "page.extractForms", "page.extractTables", "page.extractMetadata", "tabs.captureVisible", "console.getRecent", "console.clearRecent"];
 async function activeTab() { const [t] = await chrome.tabs.query({ active: true, currentWindow: true }); return t; }
 async function ui(req: any): Promise<{ ok: boolean; data?: unknown; error?: string }> {
   switch (req?.kind) {
@@ -115,8 +147,26 @@ async function ui(req: any): Promise<{ ok: boolean; data?: unknown; error?: stri
     case "getSettings": return { ok: true, data: await getSettings() };
     case "saveSettings": { const s = await saveSettings(req.settings); disconnect(); await connect(); return { ok: true, data: s }; }
     case "connect": await connect(); return { ok: true, data: status() };
+    case "addProfile": { await addProfile(String(req.name ?? ""), req.serverUrl); disconnect(); await connect(); return { ok: true, data: await getSettings() }; }
+    case "switchProfile": { await switchProfile(String(req.id)); disconnect(); await connect(); return { ok: true, data: await getSettings() }; }
+    case "deleteProfile": { await deleteProfile(String(req.id)); disconnect(); await connect(); return { ok: true, data: await getSettings() }; }
+    case "panelAuth": { const s = await getSettings(); return { ok: true, data: { base: httpBase(s.serverUrl), apiKey: s.apiKey, profile: s.profiles.find((p) => p.id === s.profile)?.name } }; }
+    case "pickElement": {
+      const r = await dispatchCommand({ id: `local_${Date.now()}`, type: "page.startElementPicker", target: { tabId: req.tabId } });
+      return r.ok ? { ok: true } : { ok: false, error: r.error?.message };
+    }
+    case "panelTool": { // the side panel's Tools and Console views: read-only commands on this tab, run locally (nothing leaves the browser)
+      if (!PANEL_TOOLS.includes(req.type)) return { ok: false, error: "Not a panel tool." };
+      const r = await dispatchCommand({ id: `local_${Date.now()}`, type: req.type, target: { tabId: req.tabId }, payload: req.payload ?? {} });
+      return r.ok ? { ok: true, data: r.result } : { ok: false, error: r.error?.message };
+    }
+    case "stopPicker": { await dispatchCommand({ id: `local_${Date.now()}`, type: "page.stopElementPicker", target: { tabId: req.tabId } }); return { ok: true }; }
+    case "getTab": {
+      const t = await chrome.tabs.get(Number(req.tabId)).catch(() => null);
+      return { ok: true, data: t ? { id: t.id, url: t.url, title: t.title, enabled: t.id ? isTabEnabled(t.id) : false, recording: t.id ? recordings.has(t.id) : false } : null };
+    }
     case "disconnect": disconnect(); return { ok: true, data: status() };
-    case "getActiveTab": { const t = await activeTab(); return { ok: true, data: t ? { id: t.id, url: t.url, title: t.title, enabled: t.id ? isTabEnabled(t.id) : false, recording: t.id ? recordings.has(t.id) : false } : null }; }
+    case "getActiveTab": { const t = req.windowId != null ? (await chrome.tabs.query({ active: true, windowId: req.windowId }))[0] : await activeTab(); return { ok: true, data: t ? { id: t.id, url: t.url, title: t.title, enabled: t.id ? isTabEnabled(t.id) : false, recording: t.id ? recordings.has(t.id) : false } : null }; }
     case "setTabEnabled": await setTabEnabled(req.tabId, req.enabled); emit(); return { ok: true };
     case "startRecording": {
       const t = await activeTab();
@@ -129,6 +179,11 @@ async function ui(req: any): Promise<{ ok: boolean; data?: unknown; error?: stri
       if (!r.ok) return { ok: false, error: r.error?.message };
       const steps = (r.result as any)?.steps ?? [];
       if (!steps.length) return { ok: false, error: "Nothing was recorded." };
+      return { ok: true, data: { steps: steps.map(({ at: _at, ...s }: any) => s) } }; // reviewed in the popup, then saveRecording
+    }
+    case "saveRecording": {
+      const steps = Array.isArray(req.steps) ? req.steps : [];
+      if (!steps.length) return { ok: false, error: "Keep at least one step." };
       return { ok: true, data: await saveRecording(String(req.name || "Recorded workflow"), steps) };
     }
     default: return { ok: false, error: "unknown request" };

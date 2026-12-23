@@ -21,7 +21,15 @@ async function persist() {
   try { await chrome.storage.session.set({ [KEY]: [...enabled] }); } catch {}
 }
 
-export function isTabEnabled(tabId: number) { return enabled.has(tabId); }
+// Hosted mode (Pilot's hosted browsers only: a fresh Chromium in a sandbox, no person's tabs in it): every tab is Pilot's.
+// Set only through chrome.storage.local "pilot:hosted", which pages can't reach; a desk install never has it.
+export const HOSTED_KEY = "pilot:hosted";
+let hosted = false;
+export async function loadHosted() { try { hosted = (await chrome.storage.local.get(HOSTED_KEY))[HOSTED_KEY] === true; } catch {} return hosted; }
+chrome.storage.onChanged.addListener((changes, area) => { if (area === "local" && changes[HOSTED_KEY]) hosted = changes[HOSTED_KEY].newValue === true; });
+export const isHosted = () => hosted;
+
+export function isTabEnabled(tabId: number) { return hosted || enabled.has(tabId); }
 export function enabledTabs() { return [...enabled]; }
 export async function setTabEnabled(tabId: number, on: boolean) {
   if (on) enabled.add(tabId); else enabled.delete(tabId);

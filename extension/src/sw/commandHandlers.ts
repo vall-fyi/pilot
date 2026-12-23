@@ -1,9 +1,9 @@
 import { type Command, type CommandResponse, ALWAYS_ALLOWED } from "../protocol";
 import { tabHandlers, resolveTabId } from "./tabHandlers.js";
-import { captureVisible, viewportMetrics } from "./screenshotHandlers.js";
-import { debuggerHandlers } from "./debuggerHandlers.js";
-import { ensureAttached, cdpClick, cdpHover, cdpType, cdpDrag, cdpSetFiles } from "./cdpInput.js";
-import { isTabEnabled } from "./storage.js";
+import { captureVisible, captureFrame, viewportMetrics } from "./screenshotHandlers.js";
+import { debuggerHandlers, fullPageShot } from "./debuggerHandlers.js";
+import { ensureAttached, cdpClick, cdpHover, cdpType, cdpDrag, cdpSetFiles, cdpInsertText, cdpPressKey } from "./cdpInput.js";
+import { isTabEnabled, setTabEnabled } from "./storage.js";
 import { getSettings } from "../settings";
 
 /** Trigger a browser download of a URL (chrome.downloads). */
@@ -88,6 +88,12 @@ async function notify(payload: any): Promise<unknown> {
   });
 }
 
+/** Tabs the user didn't share show only their id and position: no URL or title leaves the browser for them. */
+function sharedOnly(x: any): any {
+  const one = (t: any) => t && (isTabEnabled(t.id) ? { ...t, shared: true } : { id: t.id, active: t.active, windowId: t.windowId, index: t.index, shared: false });
+  return x && Array.isArray(x.tabs) ? { tabs: x.tabs.map(one) } : one(x);
+}
+
 export async function dispatchCommand(command: Command): Promise<CommandResponse> {
   const { id, type, payload, timeoutMs = 30_000 } = command;
   const tabId = command.target?.tabId;
@@ -96,20 +102,31 @@ export async function dispatchCommand(command: Command): Promise<CommandResponse
   try {
     // 1. Tab management — always allowed.
     if (type === "ui.notify") return ok(id, await notify(payload));
-    if (type in tabHandlers) return ok(id, await tabHandlers[type](payload, tabId));
-    if (type === "tabs.captureVisible") return ok(id, await captureVisible(payload, tabId));
+    if (type === "tabs.open") { // a tab Pilot opens is Pilot's to drive (scheduled runs, the agent's own tabs)
+      const t = await tabHandlers[type](payload, tabId) as { id?: number };
+      if (t?.id != null) await setTabEnabled(t.id, true);
+      return ok(id, t);
+    }
+    if (type === "tabs.list" || type === "tabs.getActive") return ok(id, sharedOnly(await tabHandlers[type](payload, tabId)));
 
-    // 2. Debugger/network — only if the user enabled it in settings.
+    // 2. Everything else acts on one tab: only a tab the user shared (Control in the popup or side panel) or one Pilot opened.
+    const resolvedTab = await resolveTabId(tabId ?? (type.startsWith("tabs.") ? (payload as any)?.tabId : undefined));
+    if (!ALWAYS_ALLOWED.includes(type) && !isTabEnabled(resolvedTab)) {
+      return fail(id, "TAB_NOT_ENABLED", `Control is not enabled for tab ${resolvedTab}. Enable it from the popup or side panel.`);
+    }
+    if (type in tabHandlers) return ok(id, await tabHandlers[type](payload, resolvedTab));
+    if (type === "tabs.captureFrame") return ok(id, await captureFrame(payload, resolvedTab));
+    if (type === "tabs.captureVisible") {
+      if (!(payload as any)?.fullPage) return ok(id, await captureVisible(payload, resolvedTab));
+      if (!(await getSettings()).enableDebugger) return fail(id, "PERMISSION_DENIED", "Full-page screenshots need debugger features. Enable them in Pilot settings.");
+      return ok(id, await fullPageShot(resolvedTab));
+    }
+
+    // 3. Debugger/network — only if the user enabled it in settings.
     if (type in debuggerHandlers) {
       const settings = await getSettings();
       if (!settings.enableDebugger) return fail(id, "PERMISSION_DENIED", "Debugger features are disabled. Enable them in Pilot settings.");
-      return ok(id, await debuggerHandlers[type](payload, tabId));
-    }
-
-    // 3. Content-script commands (page.* / console.*) — require an enabled tab unless always-allowed.
-    const resolvedTab = await resolveTabId(tabId);
-    if (!ALWAYS_ALLOWED.includes(type as any) && !isTabEnabled(resolvedTab)) {
-      return fail(id, "TAB_NOT_ENABLED", `Control is not enabled for tab ${resolvedTab}. Enable it from the popup or side panel.`);
+      return ok(id, await debuggerHandlers[type](payload, resolvedTab));
     }
 
     if (type === "page.listFrames") return ok(id, await listFrames(resolvedTab));
@@ -133,6 +150,14 @@ export async function dispatchCommand(command: Command): Promise<CommandResponse
       if (type === "page.hover") { await cdpHover(resolvedTab, x, y); return ok(id, { hovered: { x: pt.x, y: pt.y }, cssPoint: { x, y }, dpr }); }
       await cdpClick(resolvedTab, x, y);
       return ok(id, { clicked: { x: pt.x, y: pt.y }, cssPoint: { x, y }, dpr, trusted: true });
+    }
+
+    // Live view takeover: type into the focused element / press a real key (no selector; trusted input only).
+    if ((type === "page.type" || type === "page.pressKey") && pt.focused === true && !pt.selector) {
+      if (!(await ensureAttached(resolvedTab))) return fail(id, "PERMISSION_DENIED", "Typing from live view needs trusted input — enable it in Pilot settings.");
+      if (type === "page.type") { const text = String(pt.text ?? "").slice(0, 2000); await cdpInsertText(resolvedTab, text); return ok(id, { typed: text.length, focused: true, trusted: true }); }
+      await cdpPressKey(resolvedTab, String(pt.key ?? "Enter").slice(0, 20));
+      return ok(id, { pressed: pt.key ?? "Enter", focused: true, trusted: true });
     }
 
     // Workflow recording: the SW owns the step buffer; the content script only reports events.

@@ -8,7 +8,7 @@ recorded workflows and a bring-your-own-key AI agent. This repo holds the extens
 
 ## Keys
 
-Sign in at https://pilot.vall.fyi and open **API & CLI**:
+Sign in at https://pilot.vall.fyi and open **Settings → API keys**:
 
 - an **Extension** key (`pilot:connect`) for each browser,
 - a **CLI & API** key (`pilot:read pilot:run`) for scripts (`vall pilot`, the REST API).
@@ -21,6 +21,7 @@ Sign in at https://pilot.vall.fyi and open **API & CLI**:
 3. Open the extension's **Options**, paste your Extension key, name the browser, keep the server
    `wss://pilot.vall.fyi/ws`, and save. The browser shows up under **Browsers** in Pilot.
 4. Before Pilot can click or type in a tab, open the popup in that tab and enable control.
+5. Ctrl/⌘+Shift+U opens the side panel: chat with the agent about the page you're on.
 
 To update, unzip the new release over the same folder and press reload on `chrome://extensions`.
 
