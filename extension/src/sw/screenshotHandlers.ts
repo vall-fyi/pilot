@@ -24,6 +24,7 @@ export async function captureVisible(_payload: any, tabId?: number) {
   const viewport = await viewportMetrics(id);
   try {
     const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+    await stillActive(id);
     return {
       mimeType: "image/png", dataUrl, url: tab.url, title: tab.title,
       // The image is viewport * dpr pixels; click_at/hover_at take image-pixel coords.
@@ -36,6 +37,11 @@ export async function captureVisible(_payload: any, tabId?: number) {
   }
 }
 
+/** The person may switch tabs in the same moment; a picture of another tab is not what was asked for. */
+async function stillActive(id: number) {
+  if (!(await chrome.tabs.get(id)).active) throw new Error("the tab was switched while the picture was taken");
+}
+
 /** Live view: one small JPEG of the tab (not stored, sent straight to the person watching on pilot.vall.fyi). */
 export async function captureFrame(payload: any, tabId?: number) {
   const id = await resolveTabId(tabId);
@@ -45,6 +51,7 @@ export async function captureFrame(payload: any, tabId?: number) {
   const quality = Math.min(Math.max(Number(payload?.quality) || 55, 20), 85);
   try {
     const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality });
+    await stillActive(id);
     return { mimeType: "image/jpeg", dataUrl, url: tab.url, title: tab.title, viewport,
       imageWidth: viewport && Math.round(viewport.width * viewport.dpr), imageHeight: viewport && Math.round(viewport.height * viewport.dpr), timestamp: new Date().toISOString() };
   } catch (e) {

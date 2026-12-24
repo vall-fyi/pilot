@@ -63,7 +63,7 @@ function render(c: Convo) {
     if (it.k === "user") d = el("msg user", it.text);
     else if (it.k === "assistant" || it.k === "done") { d = el(`msg agent${it.k === "done" ? " final" : ""}`); mdNodes(it.text, d); }
     else if (it.k === "status") d = el("msg status small muted", it.text);
-    else if (it.k === "step") { d = el(`msg step small${it.ok ? "" : " bad"}`); d.dataset.tool = it.tool; d.append(`${it.ok ? "✓" : "✗"} ${stepLabel(it.tool, it.args)}`);
+    else if (it.k === "step") { d = el(`msg step small${it.ok ? "" : " bad"}`); d.dataset.tool = it.tool; d.append(($(it.ok ? "ic-ok" : "ic-bad") as unknown as HTMLTemplateElement).content.cloneNode(true), ` ${stepLabel(it.tool, it.args)}`);
       if (!it.ok && it.summary) { const s = el("muted", it.summary.slice(0, 200)); d.append(s); } }
     else if (it.k === "error") { d = el("msg error small", it.text); if (it.link) { const a = document.createElement("a"); a.href = it.link; a.target = "_blank"; a.textContent = " See plans"; d.append(a); } }
     else { // approval

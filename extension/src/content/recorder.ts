@@ -71,7 +71,7 @@ const onInput = (e: Event) => {
 const onBlur = (e: Event) => { if (recording && e.target instanceof Element) flush(e.target); };
 
 const onKey = (e: KeyboardEvent) => {
-  if (!recording || e.key !== "Enter") return;
+  if (!recording || e.key !== "Enter" || e.isComposing) return; // composing: that Enter only confirms Japanese or Chinese characters
   const el = e.target as Element | null;
   if (el) flush(el);
   push({ type: "page.pressKey", payload: { selector: el ? cssSelector(el) : undefined, key: "Enter" }, label: "press Enter" });

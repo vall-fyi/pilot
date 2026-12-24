@@ -1,4 +1,4 @@
-import { type Command, type CommandResponse, ALWAYS_ALLOWED } from "../protocol";
+import { type Command, type CommandResponse, ALWAYS_ALLOWED, CLOSED_ERROR, onClosed } from "../protocol";
 import { tabHandlers, resolveTabId } from "./tabHandlers.js";
 import { captureVisible, captureFrame, viewportMetrics } from "./screenshotHandlers.js";
 import { debuggerHandlers, fullPageShot } from "./debuggerHandlers.js";
@@ -25,16 +25,17 @@ const TRUSTED_ACTIONS = new Set(["page.click", "page.type"]);
  *  success, or null to signal "fall back to synthetic content-script events".
  *  Static import: a dynamic import() pulls in Vite's preload helper which references
  *  window/document and throws in the service worker. */
-async function tryTrustedInput(tabId: number, type: string, payload: any, timeoutMs: number, frameId: number): Promise<any | null> {
+async function tryTrustedInput(tabId: number, type: string, payload: any, timeoutMs: number, frameId: number, closed?: string[]): Promise<any | null> {
   const selector: string | undefined = payload?.selector;
   // ponytail: page.locate returns coords relative to the frame's own viewport, and CDP wants
   // top-level ones — so frames use synthetic input. Summing iframe offsets up the chain would lift this.
   if (!selector || frameId !== 0) return null;
-  const loc = await sendToContent(tabId, "page.locate", { selector }, timeoutMs);
+  const loc = await sendToContent(tabId, "page.locate", { selector }, timeoutMs, 0, closed);
   if (!loc?.ok || !loc.result?.found) return null;                 // can't locate → fall back
   if (loc.result.isPassword) return null;                          // let content refuse password fields
   const { x, y, urlBefore } = loc.result;
   if (!(await ensureAttached(tabId))) return null;                 // no debugger → fall back
+  await refuseClosed(tabId, closed);                               // the page may have moved since it was located
   try {
     if (type === "page.click") { await cdpClick(tabId, x, y); return { clicked: selector, trusted: true, urlBefore }; }
     if (type === "page.type") {
@@ -48,12 +49,18 @@ async function tryTrustedInput(tabId: number, type: string, payload: any, timeou
 const ok = (id: string, result: unknown): CommandResponse => ({ id, ok: true, result });
 const fail = (id: string, code: string, message: string): CommandResponse => ({ id, ok: false, error: { code, message } });
 
+/** Refuse when the tab or any frame in it shows a closed host right now. */
+async function refuseClosed(tabId: number, closed?: string[]) {
+  if (!closed?.length) return;
+  if ((await listFrames(tabId)).frames.some((f) => onClosed(f.url, closed))) throw Object.assign(new Error(CLOSED_ERROR.message), { code: CLOSED_ERROR.code });
+}
+
 /** Send a structured action to the content script of one frame of a tab (0 = top document).
  *  Always pass a frameId: without one, chrome broadcasts to every frame and the first reply wins. */
-function sendToContent(tabId: number, action: string, payload: unknown, timeoutMs: number, frameId = 0): Promise<any> {
+function sendToContent(tabId: number, action: string, payload: unknown, timeoutMs: number, frameId = 0, closed?: string[]): Promise<any> {
   return new Promise((resolve) => {
     const timer = setTimeout(() => resolve({ ok: false, error: { code: "COMMAND_TIMEOUT", message: "content script timed out" } }), timeoutMs);
-    chrome.tabs.sendMessage(tabId, { __bp: true, action, payload }, { frameId }, (res) => {
+    chrome.tabs.sendMessage(tabId, { __bp: true, action, payload, closed }, { frameId }, (res) => {
       clearTimeout(timer);
       if (chrome.runtime.lastError) {
         resolve({ ok: false, error: { code: "CONTENT_SCRIPT_FAILED", message: `${chrome.runtime.lastError.message}. Try reloading the page so the content script loads.` } });
@@ -72,6 +79,8 @@ async function listFrames(tabId: number) {
 /** Recorded workflow steps per tab, keyed by tabId. Presence in the map == "recording".
  *  Kept in the service worker so a recording spans navigations and page reloads. */
 export const recordings = new Map<number, unknown[]>();
+/** Hosts whose pages a recording leaves out. */
+export const recordingClosed = new Map<number, string[]>();
 
 /** Desktop notification. The agent loop runs in the backend, so a run that pauses for approval
  *  is otherwise invisible whenever the side panel is closed — which is most of the time. */
@@ -94,10 +103,15 @@ function sharedOnly(x: any): any {
   return x && Array.isArray(x.tabs) ? { tabs: x.tabs.map(one) } : one(x);
 }
 
+const LEAVES = new Set(["tabs.close", "tabs.activate", "tabs.navigate", "tabs.goBack", "tabs.goForward", "downloads.download", "debugger.detach", "network.disable",
+  "network.clearRecent", "network.unroute", "console.clearRecent", "console.disableDeep", "page.stopRecorder", "page.stopElementPicker"]);
+
 export async function dispatchCommand(command: Command): Promise<CommandResponse> {
-  const { id, type, payload, timeoutMs = 30_000 } = command;
+  const { id, type, payload, timeoutMs = 30_000, closed } = command;
   const tabId = command.target?.tabId;
   const frameId = command.target?.frameId ?? 0;
+  /** An answer with the page in it (picture, tree, log): only if the tab is still on an open page. */
+  const seen = async (x: any) => { if (!LEAVES.has(type)) await refuseClosed(await resolveTabId(tabId), closed); return ok(id, x); };
 
   try {
     // 1. Tab management — always allowed.
@@ -114,19 +128,21 @@ export async function dispatchCommand(command: Command): Promise<CommandResponse
     if (!ALWAYS_ALLOWED.includes(type) && !isTabEnabled(resolvedTab)) {
       return fail(id, "TAB_NOT_ENABLED", `Control is not enabled for tab ${resolvedTab}. Enable it from the popup or side panel.`);
     }
+    // Leaving a closed page and cleaning up stay possible (the server's list, src/closed.ts); all else is judged by where the tab is now.
+    if (!LEAVES.has(type)) await refuseClosed(resolvedTab, closed);
     if (type in tabHandlers) return ok(id, await tabHandlers[type](payload, resolvedTab));
-    if (type === "tabs.captureFrame") return ok(id, await captureFrame(payload, resolvedTab));
+    if (type === "tabs.captureFrame") return await seen(await captureFrame(payload, resolvedTab));
     if (type === "tabs.captureVisible") {
-      if (!(payload as any)?.fullPage) return ok(id, await captureVisible(payload, resolvedTab));
+      if (!(payload as any)?.fullPage) return await seen(await captureVisible(payload, resolvedTab));
       if (!(await getSettings()).enableDebugger) return fail(id, "PERMISSION_DENIED", "Full-page screenshots need debugger features. Enable them in Pilot settings.");
-      return ok(id, await fullPageShot(resolvedTab));
+      return await seen(await fullPageShot(resolvedTab));
     }
 
     // 3. Debugger/network — only if the user enabled it in settings.
     if (type in debuggerHandlers) {
       const settings = await getSettings();
       if (!settings.enableDebugger) return fail(id, "PERMISSION_DENIED", "Debugger features are disabled. Enable them in Pilot settings.");
-      return ok(id, await debuggerHandlers[type](payload, resolvedTab));
+      return await seen(await debuggerHandlers[type](payload, resolvedTab));
     }
 
     if (type === "page.listFrames") return ok(id, await listFrames(resolvedTab));
@@ -147,6 +163,7 @@ export async function dispatchCommand(command: Command): Promise<CommandResponse
       const dpr = (await viewportMetrics(resolvedTab))?.dpr ?? 1;
       const x = Math.round(Number(pt.x) / dpr), y = Math.round(Number(pt.y) / dpr);
       if (!(await ensureAttached(resolvedTab))) return fail(id, "PERMISSION_DENIED", "Coordinate clicking needs trusted input — enable it in Pilot settings.");
+      await refuseClosed(resolvedTab, closed);
       if (type === "page.hover") { await cdpHover(resolvedTab, x, y); return ok(id, { hovered: { x: pt.x, y: pt.y }, cssPoint: { x, y }, dpr }); }
       await cdpClick(resolvedTab, x, y);
       return ok(id, { clicked: { x: pt.x, y: pt.y }, cssPoint: { x, y }, dpr, trusted: true });
@@ -155,6 +172,7 @@ export async function dispatchCommand(command: Command): Promise<CommandResponse
     // Live view takeover: type into the focused element / press a real key (no selector; trusted input only).
     if ((type === "page.type" || type === "page.pressKey") && pt.focused === true && !pt.selector) {
       if (!(await ensureAttached(resolvedTab))) return fail(id, "PERMISSION_DENIED", "Typing from live view needs trusted input — enable it in Pilot settings.");
+      await refuseClosed(resolvedTab, closed);
       if (type === "page.type") { const text = String(pt.text ?? "").slice(0, 2000); await cdpInsertText(resolvedTab, text); return ok(id, { typed: text.length, focused: true, trusted: true }); }
       await cdpPressKey(resolvedTab, String(pt.key ?? "Enter").slice(0, 20));
       return ok(id, { pressed: pt.key ?? "Enter", focused: true, trusted: true });
@@ -163,6 +181,7 @@ export async function dispatchCommand(command: Command): Promise<CommandResponse
     // Workflow recording: the SW owns the step buffer; the content script only reports events.
     if (type === "page.startRecorder") {
       recordings.set(resolvedTab, []);
+      recordingClosed.set(resolvedTab, closed ?? []);
       await sendToContent(resolvedTab, type, payload ?? {}, timeoutMs - 500);
       const tab = await chrome.tabs.get(resolvedTab).catch(() => undefined);
       if (tab?.url) recordings.get(resolvedTab)!.push({ type: "tabs.navigate", payload: { url: tab.url }, label: `go to ${tab.url}`, at: Date.now() });
@@ -170,7 +189,7 @@ export async function dispatchCommand(command: Command): Promise<CommandResponse
     }
     if (type === "page.stopRecorder") {
       const steps = recordings.get(resolvedTab) ?? [];
-      recordings.delete(resolvedTab);
+      recordings.delete(resolvedTab); recordingClosed.delete(resolvedTab);
       await sendToContent(resolvedTab, type, payload ?? {}, timeoutMs - 500);
       return ok(id, { recording: false, steps });
     }
@@ -186,10 +205,11 @@ export async function dispatchCommand(command: Command): Promise<CommandResponse
         await cdpSetFiles(resolvedTab, p.selector, files);
         return ok(id, { uploaded: files, selector: p.selector });
       }
-      const from = await sendToContent(resolvedTab, "page.locate", { selector: p.from }, timeoutMs - 500);
-      const to = await sendToContent(resolvedTab, "page.locate", { selector: p.to }, timeoutMs - 500);
+      const from = await sendToContent(resolvedTab, "page.locate", { selector: p.from }, timeoutMs - 500, 0, closed);
+      const to = await sendToContent(resolvedTab, "page.locate", { selector: p.to }, timeoutMs - 500, 0, closed);
       if (!from?.ok || !from.result?.found) return fail(id, "TAB_NOT_FOUND", `drag source not found: ${p.from}`);
       if (!to?.ok || !to.result?.found) return fail(id, "TAB_NOT_FOUND", `drag target not found: ${p.to}`);
+      await refuseClosed(resolvedTab, closed);
       await cdpDrag(resolvedTab, from.result.x, from.result.y, to.result.x, to.result.y);
       return ok(id, { dragged: p.from, to: p.to });
     }
@@ -198,12 +218,12 @@ export async function dispatchCommand(command: Command): Promise<CommandResponse
     if (TRUSTED_ACTIONS.has(type)) {
       const settings = await getSettings();
       if (settings.trustedInput) {
-        const trusted = await tryTrustedInput(resolvedTab, type, payload ?? {}, timeoutMs - 500, frameId);
+        const trusted = await tryTrustedInput(resolvedTab, type, payload ?? {}, timeoutMs - 500, frameId, closed);
         if (trusted) return ok(id, trusted);
       }
     }
 
-    let res = await sendToContent(resolvedTab, type, payload ?? {}, timeoutMs - 500, frameId);
+    let res = await sendToContent(resolvedTab, type, payload ?? {}, timeoutMs - 500, frameId, closed);
     // Self-heal / frame injection: the manifest only loads the content script in the top frame, so
     // the first command aimed at an iframe (any depth) — or at a tab opened before the extension
     // loaded — finds nobody listening. Inject into exactly that frame and retry once.
@@ -215,7 +235,7 @@ export async function dispatchCommand(command: Command): Promise<CommandResponse
         // The injected file is a loader that import()s the real script, so its listener shows up a
         // beat after executeScript resolves. Retry briefly instead of failing the first command.
         for (let i = 0; i < 20; i++) {
-          res = await sendToContent(resolvedTab, type, payload ?? {}, timeoutMs - 500, frameId);
+          res = await sendToContent(resolvedTab, type, payload ?? {}, timeoutMs - 500, frameId, closed);
           if (res?.error?.code !== "CONTENT_SCRIPT_FAILED") break;
           await new Promise((r) => setTimeout(r, 100));
         }

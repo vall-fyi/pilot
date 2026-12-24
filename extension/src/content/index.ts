@@ -1,4 +1,4 @@
-import type { SelectedElement } from "../protocol";
+import { CLOSED_ERROR, onClosed, type SelectedElement } from "../protocol";
 import * as ex from "./pageExtractors.js";
 import * as act from "./actionExecutor.js";
 import { startPicker, stopPicker, describeElement } from "./elementPicker.js";
@@ -79,6 +79,8 @@ async function handle(type: string, payload: any): Promise<unknown> {
 
 if (!alreadyLoaded) chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (!msg || msg.__bp !== true) return;
+  // Judged by the page this script runs in, so a click can't land on a page that took the old one's place.
+  if (onClosed(location.href, msg.closed)) { sendResponse({ ok: false, error: CLOSED_ERROR }); return true; }
   // Allow re-describing an element from a CSS selector (used by side panel "send to AI").
   if (msg.action === "__describe" && msg.selector) {
     const el = document.querySelector(msg.selector);

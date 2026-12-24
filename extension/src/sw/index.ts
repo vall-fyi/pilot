@@ -1,7 +1,8 @@
 // Pilot extension service worker: one outbound WebSocket to Pilot (wss://pilot.vall.fyi/ws), authenticated by an
 // accounts API key in the hello message. Commands run through the allow-listed handlers in commandHandlers.ts.
 import { getSettings, saveSettings, httpBase, addProfile, switchProfile, deleteProfile, type Settings } from "../settings";
-import { dispatchCommand, recordings } from "./commandHandlers";
+import { onClosed } from "../protocol";
+import { dispatchCommand, recordings, recordingClosed } from "./commandHandlers";
 import { setNetworkSink } from "./debuggerHandlers";
 import { prefillFor } from "../panelText";
 import { loadEnabledTabs, loadHosted, setTabEnabled, isTabEnabled, enabledTabs, HOSTED_KEY } from "./storage";
@@ -130,8 +131,8 @@ async function saveRecording(name: string, steps: unknown[]) {
 
 chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
   // Content-script events.
-  if (msg?.kind === "workflowStep") { const t = sender.tab?.id; if (t !== undefined && recordings.has(t)) recordings.get(t)!.push(msg.step); return; }
-  if (msg?.kind === "recorderQuery") { sendResponse({ recording: sender.tab?.id !== undefined && recordings.has(sender.tab.id) }); return true; }
+  if (msg?.kind === "workflowStep") { const t = sender.tab?.id; if (t !== undefined && recordings.has(t) && !onClosed(sender.url, recordingClosed.get(t))) recordings.get(t)!.push(msg.step); return; }
+  if (msg?.kind === "recorderQuery") { sendResponse({ recording: sender.tab?.id !== undefined && recordings.has(sender.tab.id) && !onClosed(sender.url, recordingClosed.get(sender.tab.id)) }); return true; }
   if (msg?.kind === "consoleEvent") { send({ type: "event", event: "console", data: { ...msg.event, tabId: sender.tab?.id ?? -1 } }); return; }
   if (msg?.kind === "elementPicked" || msg?.kind === "pickerCancelled" || msg?.kind === "prefill" || msg?.kind === "status") return; // for the side panel
   // Popup / options requests.

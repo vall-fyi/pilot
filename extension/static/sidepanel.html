@@ -1,6 +1,6 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Pilot</title><link rel="stylesheet" href="ui.css"><link rel="stylesheet" href="./ui/v1/controls.css"></head>
 <body class="panel">
-<header><img src="icons/icon48.png" alt="" width="22" height="22"><b>Pilot</b><span id="state" class="badge">…</span><a href="options.html" target="_blank" class="icon" title="Options" aria-label="Options">⚙</a></header>
+<header><img src="icons/icon48.png" alt="" width="22" height="22"><b>Pilot</b><span id="state" class="badge">…</span><a href="options.html" target="_blank" class="icon" title="Options" aria-label="Options"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7h-9"/><path d="M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/></svg></a></header>
 <p id="who" class="muted small"></p>
 <p id="err" class="err small" hidden></p>
 <section id="setup" hidden><p>Connect this browser to Pilot first: create an <b>Extension key</b> in Pilot → Settings → API keys and paste it in the options.</p>
@@ -10,7 +10,8 @@
 <nav class="views" role="tablist" aria-label="Panel"><button type="button" role="tab" data-view="chat" aria-selected="true">Chat</button><button type="button" role="tab" data-view="tools" aria-selected="false">Tools</button><button type="button" role="tab" data-view="console" aria-selected="false">Console <span id="errCount" class="count" hidden></span></button></nav>
 <div id="v-chat" class="view">
 <main id="chat" aria-live="polite"><div id="empty" class="empty muted"><p><b>Ask about this page or have Pilot do something on it.</b></p><p class="small">For example: “Summarize this page”, “Why is the Save button disabled?”, “Fill the form with my test data”. Type <code>/</code> for your saved prompts. Right-click text, links or images → Ask Pilot.</p></div></main>
-<div id="picked" class="chip" hidden><span>Selected: <code id="pickedSel"></code></span><button type="button" id="unpick" class="x" aria-label="Clear the selected element">×</button></div>
+<template id="ic-ok"><svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></template><template id="ic-bad"><svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></template>
+<div id="picked" class="chip" hidden><span>Selected: <code id="pickedSel"></code></span><button type="button" id="unpick" class="x" aria-label="Clear the selected element"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></div>
 <form id="composer">
 <div id="slash" class="slash" hidden role="listbox" aria-label="Saved prompts"></div>
 <textarea id="prompt" rows="3" placeholder="Ask Pilot… ( / for saved prompts)" aria-label="Message"></textarea>

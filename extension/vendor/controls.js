@@ -30,6 +30,10 @@
     el.append(...kids.flat(Infinity).filter((c) => c != null && c !== false));
     return el;
   };
+  /** The suite's cross (the same drawing as shell.js "x"; this file also runs where the shell isn't loaded). */
+  const cross = (size) => { const t = document.createElement("template");
+    t.innerHTML = `<svg class="v-ic" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`;
+    return t.content.firstChild; };
   const fill = (el, ...kids) => el.replaceChildren(...kids.flat(Infinity).filter((c) => c != null && c !== false && c !== ""));
   const safeUrl = (u) => {
     if (!u || typeof u !== "string") return null;
@@ -65,7 +69,7 @@
     const search = items.length > 8 ? h("input", { class: "v-lb-q", type: "text", role: "combobox", "aria-autocomplete": "list", "aria-expanded": "true",
       "aria-controls": lb.id, "aria-label": name ? `Search ${name}` : "Search", placeholder: "Search", autocomplete: "off", spellcheck: "false", enterkeyhint: "done" }) : null;
     const pop = h("div", { class: "v-lb-pop" + (sheet ? " sheet" : ""), popover: "manual", "data-v-listbox": "" },
-      sheet ? h("div", { class: "v-lb-head" }, h("span", {}, name || "Choose"), h("button", { type: "button", class: "v-lb-x", "aria-label": "Close", onclick: () => close(true) }, "×")) : null,
+      sheet ? h("div", { class: "v-lb-head" }, h("span", {}, name || "Choose"), h("button", { type: "button", class: "v-lb-x", "aria-label": "Close", onclick: () => close(true) }, cross(18))) : null,
       search, lb,
       sheet && s.multiple ? h("div", { class: "v-lb-foot" }, h("button", { type: "button", class: "btn sm", onclick: () => close(true) }, "Done")) : null);
     (s.closest("dialog[open]") || hostOf(s)).append(pop);
@@ -217,7 +221,7 @@
     box._sig = sig;
     box.setAttribute("aria-label", nameOf(s) || "Options"); box.setAttribute("aria-disabled", String(s.disabled)); box.tabIndex = s.disabled ? -1 : 0;
     fill(box, picked.length ? picked.map((o) => h("span", { class: "v-chip" }, h("span", {}, o.label),
-      s.disabled ? null : h("button", { type: "button", tabindex: "-1", "aria-label": `Remove ${o.label}`, onclick: (e) => { e.stopPropagation(); o.selected = false; fire(s); drawBox(s); } }, "×")))
+      s.disabled ? null : h("button", { type: "button", tabindex: "-1", "aria-label": `Remove ${o.label}`, onclick: (e) => { e.stopPropagation(); o.selected = false; fire(s); drawBox(s); } }, cross(14))))
       : h("span", { class: "ph" }, s.dataset.placeholder || "Choose…"));
   }
 
@@ -376,7 +380,7 @@
   function upFile(i) {
     if (i.dataset.vUp || i.closest("[data-v-native],label.btn,.btn") || hiddenInput(i)) return;
     i.dataset.vUp = "1";
-    const x = h("button", { type: "button", class: "v-file-x", hidden: true, "aria-label": `Clear ${nameOf(i) || "file"}`, title: "Clear" }, "×");
+    const x = h("button", { type: "button", class: "v-file-x", hidden: true, "aria-label": `Clear ${nameOf(i) || "file"}`, title: "Clear" }, cross(16));
     i.after(x);
     const show = () => { x.hidden = !i.files?.length || i.disabled; };
     i.addEventListener("change", show);
