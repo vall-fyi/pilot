@@ -1,6 +1,6 @@
 // Optional network/console capture via chrome.debugger (requires the "debugger" permission).
 // ponytail: keeps a small in-memory ring per tab; emits to backend via the provided sink.
-import { redactSensitiveData } from "../protocol";
+import { onClosed, redactSensitiveData } from "../protocol";
 import { cleanRoutes, matchRoute, type Route } from "../routes";
 // Attachment bookkeeping lives in cdpInput — Chrome refuses a second attach from the same
 // extension, so trusted input and network capture MUST share one registry, not keep two.
@@ -49,6 +49,7 @@ const b64 = (s: string) => { let out = ""; for (const b of new TextEncoder().enc
 
 chrome.debugger?.onEvent.addListener((source, method, params: any) => {
   const tabId = source.tabId; if (tabId === undefined || method !== "Fetch.requestPaused") return;
+  if (params.responseStatusCode !== undefined || params.responseErrorReason) return void letGo(tabId, params);
   const r = matchRoute(routes.get(tabId) ?? [], params.request?.url ?? "", params.request?.method ?? "GET");
   const go = (m: string, p: object) => chrome.debugger.sendCommand({ tabId }, m, { requestId: params.requestId, ...p }).catch(() => {});
   if (!r) return void go("Fetch.continueRequest", {});
@@ -59,16 +60,53 @@ chrome.debugger?.onEvent.addListener((source, method, params: any) => {
 async function setRoutes(tabId: number, list: Route[]) {
   routes.set(tabId, list);
   await ensureAttached(tabId);
-  await chrome.debugger.sendCommand({ tabId }, "Fetch.enable", { patterns: list.map((r) => ({ urlPattern: r.url, requestStage: "Request" })) }); // only matching requests pause
+  await intercept(tabId);
   return { routes: list.map(({ body, ...r }) => ({ ...r, bodyBytes: body?.length ?? 0 })) };
 }
 async function clearRoutes(tabId: number) {
   routes.delete(tabId);
-  await chrome.debugger.sendCommand({ tabId }, "Fetch.disable").catch(() => {});
+  await intercept(tabId).catch(() => {});
   return { routes: [] };
 }
-chrome.tabs?.onRemoved.addListener((tabId) => { routes.delete(tabId); });
-chrome.debugger?.onDetach.addListener((s) => { if (s.tabId !== undefined) routes.delete(s.tabId); });
+/** Pause only what is needed: requests a route answers, and pages of closed sites once they have arrived. */
+function intercept(tabId: number) {
+  const patterns = [...(routes.get(tabId) ?? []).map((r) => ({ urlPattern: r.url, requestStage: "Request" })),
+    ...(stays.get(tabId)?.hosts ?? []).map((h) => ({ urlPattern: `*${h}*`, resourceType: "Document", requestStage: "Response" }))];
+  return chrome.debugger.sendCommand({ tabId }, patterns.length ? "Fetch.enable" : "Fetch.disable", patterns.length ? { patterns } : {});
+}
+
+// ---- a press never lands on a sign-in page the tab turns into meanwhile: such a page waits until the press is done ----
+type Stay = { hosts: string[]; /** commands acting right now */ acting: number; waiting: (() => void)[]; /** a closed page was let in at this time and isn't shown yet */ leaving: number };
+const stays = new Map<number, Stay>();
+/** Hold closed pages back in this (attached) tab until the returned function is called. */
+export async function hold(tabId: number, closed: string[] | undefined): Promise<() => void> {
+  if (!closed?.length) return () => {};
+  const s = stays.get(tabId) ?? { hosts: [], acting: 0, waiting: [], leaving: 0 };
+  stays.set(tabId, s); s.acting++;
+  if (closed.some((h) => !s.hosts.includes(h))) {
+    const before = s.hosts; s.hosts = [...new Set([...before, ...closed])];
+    await intercept(tabId).catch(() => { s.hosts = before; }); // the press then fails the same way
+  }
+  let done = false;
+  return () => { if (done) return; done = true; if (!--s.acting) for (const go of s.waiting.splice(0)) go(); };
+}
+/** A closed page has been let in and shows any moment. */
+export const leaving = (tabId: number) => Date.now() - (stays.get(tabId)?.leaving ?? 0) < 3000;
+async function letGo(tabId: number, params: any) {
+  const s = stays.get(tabId);
+  if (s && onClosed(params.request?.url, s.hosts)) {
+    if (s.acting) await Promise.race([new Promise<void>((r) => s.waiting.push(r)), new Promise((r) => setTimeout(r, 10_000))]); // never for good
+    s.leaving = Date.now();
+  }
+  await chrome.debugger.sendCommand({ tabId }, "Fetch.continueRequest", { requestId: params.requestId }).catch(() => {});
+}
+const arrived = (d: { tabId: number; frameId: number; url: string }) => { const s = stays.get(d.tabId); if (s && (d.frameId === 0 || onClosed(d.url, s.hosts))) s.leaving = 0; };
+chrome.webNavigation?.onCommitted.addListener(arrived);
+chrome.webNavigation?.onErrorOccurred.addListener(arrived);
+
+const forget = (tabId: number) => { routes.delete(tabId); stays.delete(tabId); };
+chrome.tabs?.onRemoved.addListener(forget);
+chrome.debugger?.onDetach.addListener((s) => { if (s.tabId !== undefined) forget(s.tabId); });
 
 async function ensureAttached(tabId: number) {
   if (!(await attachTab(tabId))) {
@@ -78,7 +116,7 @@ async function ensureAttached(tabId: number) {
 
 export const debuggerHandlers: Record<string, (payload: any, tabId?: number) => Promise<unknown>> = {
   "debugger.attach": async (_p, tabId) => { await ensureAttached(need(tabId)); return { attached: tabId }; },
-  "debugger.detach": async (_p, tabId) => { const id = need(tabId); await detachTab(id); return { detached: id }; },
+  "debugger.detach": async (_p, tabId) => { const id = need(tabId); await detachTab(id); forget(id); return { detached: id }; },
   "network.enable": async (_p, tabId) => { const id = need(tabId); await ensureAttached(id); await chrome.debugger.sendCommand({ tabId: id }, "Network.enable"); return { enabled: id }; },
   "network.disable": async (_p, tabId) => { const id = need(tabId); await chrome.debugger.sendCommand({ tabId: id }, "Network.disable"); return { disabled: id }; },
   "network.getRecent": async (_p, tabId) => ({ events: buffers.get(need(tabId)) ?? [] }),

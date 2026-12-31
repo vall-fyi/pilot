@@ -40,10 +40,14 @@ export async function cdpHover(tabId: number, x: number, y: number) {
   await mouse(tabId, "mouseMoved", x, y, 0);
 }
 
-export async function cdpClick(tabId: number, x: number, y: number) {
+/** `check`: looked at again right before the press, since a page can go elsewhere while the pointer arrives. */
+export async function cdpClick(tabId: number, x: number, y: number, check?: () => Promise<void>) {
   await mouse(tabId, "mouseMoved", x, y, 0);
+  await check?.();
   await mouse(tabId, "mousePressed", x, y);
-  await mouse(tabId, "mouseReleased", x, y);
+  // The page often goes away under a click (a link, Send): Chrome then answers the release with an error. It was clicked, so no
+  // error here, or the caller would click again, on whatever the next page has in that place.
+  await mouse(tabId, "mouseReleased", x, y).catch(() => {});
 }
 
 /** Trusted drag: press at (x1,y1), move in steps to (x2,y2), release. */
@@ -77,9 +81,10 @@ async function selectAll(tabId: number) {
 }
 
 /** Focus (via click) then insert text; replace selects-all first so it overwrites. */
-export async function cdpType(tabId: number, x: number, y: number, text: string, replace: boolean) {
-  await cdpClick(tabId, x, y);
+export async function cdpType(tabId: number, x: number, y: number, text: string, replace: boolean, check?: () => Promise<void>) {
+  await cdpClick(tabId, x, y, check);
   if (replace) { try { await selectAll(tabId); } catch {} }
+  await check?.();
   await send(tabId, "Input.insertText", { text });
 }
 

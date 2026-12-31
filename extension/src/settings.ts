@@ -2,6 +2,8 @@
 // Connection profiles: several servers (or orgs), each with its own key, browser name and browser id; the popup and the
 // options page switch between them. The flat fields of Settings are the active profile's.
 export const DEFAULT_SERVER = "wss://pilot.vall.fyi/ws";
+/** A stopped recording until it is saved or discarded in the popup: { steps, off (unticked), name }. */
+export const REVIEW = "pilot:review";
 export type Profile = { id: string; name: string; serverUrl: string; apiKey: string; browserId: string; browserName: string };
 export type Settings = {
   serverUrl: string; apiKey: string; browserId: string; browserName: string;

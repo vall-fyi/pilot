@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Pilot (vAll)",
-  "version": "2.3.3",
+  "version": "2.3.6",
   "description": "Pilot (pilot.vall.fyi) next to the page you're on: chat with the agent in the side panel, or drive this Chrome from the web, the CLI and scripts.",
   "permissions": [
     "tabs",

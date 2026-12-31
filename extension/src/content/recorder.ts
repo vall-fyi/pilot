@@ -16,8 +16,9 @@ export interface RecordedStep {
 let recording = false;
 let emit: (step: RecordedStep) => void = () => {};
 
+/** What the page calls it: a field by its label (a list's own text is its first choice). */
 const labelOf = (el: Element): string =>
-  ((el as HTMLElement).innerText?.trim().split("\n")[0]
+  ((((el as HTMLInputElement).labels?.[0]?.innerText ?? "").trim() || (el instanceof HTMLSelectElement ? "" : (el as HTMLElement).innerText?.trim() ?? "")).split("\n")[0]
     || el.getAttribute("aria-label")
     || el.getAttribute("placeholder")
     || el.getAttribute("name")
@@ -31,13 +32,17 @@ function push(step: Omit<RecordedStep, "at">) {
 // Typing fires an input event per keystroke; recording each one would be useless. Instead
 // record the field's final value when focus leaves it (or on Enter).
 const dirty = new Map<Element, string>();
+/** Password fields, also once a "show password" button has made one a plain text field, one-time codes, and a payment card's number and security code: never recorded, even locally. */
+const secrets = new WeakSet<Element>();
+const secret = (el: Element) => secrets.has(el) || (el as HTMLInputElement).type === "password" || /password|one-time-code|cc-(number|csc)/i.test(el.getAttribute("autocomplete") ?? "");
+const remember = () => document.querySelectorAll("input[type=password]").forEach((el) => secrets.add(el));
 
 function flush(el: Element) {
   const value = dirty.get(el);
   if (value === undefined) return;
   dirty.delete(el);
   const input = el as HTMLInputElement;
-  if (input.type === "password") return;        // never record a password, even locally
+  if (secret(el)) return;
   const isText = /^(text|search|email|url|tel|number|textarea|)$/i.test(input.type ?? "") && !(el instanceof HTMLSelectElement);
   push({
     type: isText ? "page.type" : "page.setValue",
@@ -49,6 +54,7 @@ function flush(el: Element) {
 const onClick = (e: Event) => {
   const el = e.target as Element | null;
   if (!recording || !el || !(el instanceof Element)) return;
+  remember(); // before the page hears of the click: it may show the password
   // A click on a field the user just typed into should land after the typing step.
   flush(el);
   if (el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio")) {
@@ -62,10 +68,12 @@ const onInput = (e: Event) => {
   const el = e.target as HTMLInputElement | null;
   if (!recording || !el) return;
   if (el instanceof HTMLSelectElement) {
-    push({ type: "page.setValue", payload: { selector: cssSelector(el), value: el.value }, label: `choose "${el.value}" in ${labelOf(el)}` });
+    if (e.type === "change") push({ type: "page.setValue", payload: { selector: cssSelector(el), value: el.value }, label: `choose "${(el.selectedOptions[0]?.text ?? el.value).slice(0, 30)}" in ${labelOf(el)}` });
     return;
   }
-  dirty.set(el, el.value ?? "");
+  if (el.type === "checkbox" || el.type === "radio") return; // the click has it; its value ("on", "card") would play back as another choice
+  if (el.type === "password") secrets.add(el);
+  if (!secret(el)) dirty.set(el, el.value ?? "");
 };
 
 const onBlur = (e: Event) => { if (recording && e.target instanceof Element) flush(e.target); };

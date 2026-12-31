@@ -41,6 +41,14 @@ export function stepLabel(tool: string, a: Record<string, any> = {}) {
   }
 }
 
+/** A message with its web address to click (the plan's limit names one). */
+export function sayIn(el: HTMLElement, text: string) {
+  el.replaceChildren(...text.split(/(https:\/\/\S+)/).map((s, i) => (i % 2 ? Object.assign(document.createElement("a"), { href: s, target: "_blank", rel: "noopener", textContent: s }) : s)));
+}
+
+/** A saved prompt's name as Pilot keeps it (src/prompts.ts save): "/Summary" is summary. */
+export const promptName = (s: string) => s.trim().replace(/^\//, "").toLowerCase();
+
 /** Split a server-sent-events buffer into complete messages; `rest` is the incomplete tail. */
 export function parseSSE(buf: string): { events: { event: string; data: string }[]; rest: string } {
   const parts = buf.replace(/\r\n/g, "\n").split("\n\n"), rest = parts.pop() ?? "", events = [];
@@ -55,16 +63,16 @@ export function parseSSE(buf: string): { events: { event: string; data: string }
   return { events, rest };
 }
 
-/** A small Markdown subset for agent answers (paragraphs, lists, code blocks, `code`, **bold**, [links](https://…)), as data
+/** A small Markdown subset for agent answers (paragraphs, lists, code blocks, `code`, **bold**, *italic*, [links](https://…)), as data
  *  the panel turns into DOM nodes (never innerHTML). */
-export type Inline = { t: "text"; v: string } | { t: "code"; v: string } | { t: "b"; v: string } | { t: "a"; v: string; href: string };
+export type Inline = { t: "text"; v: string } | { t: "code"; v: string } | { t: "b" | "i"; v: string } | { t: "a"; v: string; href: string };
 export type Block = { t: "p"; c: Inline[] } | { t: "ul"; items: Inline[][] } | { t: "ol"; items: Inline[][] } | { t: "pre"; v: string } | { t: "h"; c: Inline[] };
 export function inline(s: string): Inline[] {
-  const out: Inline[] = [], re = /`([^`]+)`|\*\*([^*]+)\*\*|\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g;
+  const out: Inline[] = [], re = /`([^`]+)`|\*\*([^*]+)\*\*|\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)|(?<![\w*])\*(?![\s*])([^*]*[^\s*])\*(?![\w*])/g;
   let i = 0, m: RegExpExecArray | null;
   while ((m = re.exec(s))) {
     if (m.index > i) out.push({ t: "text", v: s.slice(i, m.index) });
-    if (m[1] != null) out.push({ t: "code", v: m[1] }); else if (m[2] != null) out.push({ t: "b", v: m[2] }); else out.push({ t: "a", v: m[3]!, href: m[4]! });
+    if (m[1] != null) out.push({ t: "code", v: m[1] }); else if (m[2] != null) out.push({ t: "b", v: m[2] }); else if (m[5] != null) out.push({ t: "i", v: m[5] }); else out.push({ t: "a", v: m[3]!, href: m[4]! });
     i = m.index + m[0].length;
   }
   if (i < s.length) out.push({ t: "text", v: s.slice(i) });

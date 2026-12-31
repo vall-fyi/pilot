@@ -28,7 +28,8 @@ export function extractHTML(maxChars = 50_000, redactEmail = false) {
     const name = input.getAttribute("name") || input.getAttribute("id") || "";
     const sensitive = type === "password" || (redactEmail && type === "email") || SENSITIVE_NAME.test(name) ||
       type === "hidden" && SENSITIVE_NAME.test(name) || /cc|card|cvv|cvc/i.test(name);
-    if (sensitive && input.hasAttribute("value")) input.setAttribute("value", "[REDACTED]");
+    if (sensitive && input.tagName === "TEXTAREA") input.textContent = "[REDACTED]";
+    else if (sensitive && input.hasAttribute("value")) input.setAttribute("value", "[REDACTED]");
   });
   const html = clone.outerHTML;
   return { title: document.title, url: location.href, html: html.slice(0, maxChars), truncated: html.length > maxChars };
@@ -69,10 +70,11 @@ export function extractForms() {
 
 export function extractTables() {
   const tables = [...document.querySelectorAll("table")].slice(0, 50).map((t) => {
-    const headers = [...t.querySelectorAll("thead th, tr th")].map((h) => (h as HTMLElement).innerText.trim());
-    const rows = [...t.querySelectorAll("tbody tr, tr")].slice(0, 200).map((r) =>
-      [...r.querySelectorAll("td")].map((c) => (c as HTMLElement).innerText.trim()));
-    return { headers, rows: rows.filter((r) => r.length) };
+    // The header is thead's last row, or a first row of nothing but th. A th in any other row is that row's name: it stays with it.
+    const all = [...t.rows], text = (r: HTMLTableRowElement) => [...r.cells].map((c) => c.innerText.trim());
+    const head = t.tHead?.rows.length ? t.tHead.rows[t.tHead.rows.length - 1] : all[0]?.cells.length && [...all[0].cells].every((c) => c.tagName === "TH") ? all[0] : undefined;
+    const rows = all.filter((r) => r !== head && r.parentElement !== t.tHead && r.cells.length);
+    return { headers: head ? text(head) : [], rows: rows.slice(0, 200).map(text), ...(rows.length > 200 ? { rowCount: rows.length } : {}) };
   });
   return { count: tables.length, tables };
 }

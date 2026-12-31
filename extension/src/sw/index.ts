@@ -1,6 +1,6 @@
 // Pilot extension service worker: one outbound WebSocket to Pilot (wss://pilot.vall.fyi/ws), authenticated by an
 // accounts API key in the hello message. Commands run through the allow-listed handlers in commandHandlers.ts.
-import { getSettings, saveSettings, httpBase, addProfile, switchProfile, deleteProfile, type Settings } from "../settings";
+import { REVIEW, getSettings, saveSettings, httpBase, addProfile, switchProfile, deleteProfile, type Settings } from "../settings";
 import { onClosed } from "../protocol";
 import { dispatchCommand, recordings, recordingClosed } from "./commandHandlers";
 import { setNetworkSink } from "./debuggerHandlers";
@@ -30,6 +30,7 @@ const emit = () => {
 async function connect() {
   manualClose = false;
   settings = await getSettings();
+  if (manualClose) return; // Disconnect came meanwhile
   if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
   if (!settings.apiKey) { lastError = "Add your Pilot API key in the extension options."; state = "disconnected"; return emit(); }
   state = "connecting"; lastError = undefined; emit();
@@ -48,6 +49,14 @@ async function connect() {
     emit();
     if (!manualClose) scheduleRetry();
   };
+}
+/** The person pressed Disconnect: kept for this browser session, since Chrome puts the worker to sleep (its variables go) and wakes it
+ *  again every minute, and it must not come back online by itself. */
+const OFF = "pilot:off";
+const setOff = (on: boolean) => chrome.storage.session.set({ [OFF]: on });
+async function resume() {
+  if ((await chrome.storage.session.get(OFF))[OFF]) { manualClose = true; return emit(); }
+  return connect();
 }
 function disconnect() {
   manualClose = true;
@@ -76,13 +85,13 @@ async function onMessage(raw: string) {
 }
 
 setNetworkSink((e) => send({ type: "event", event: "network", data: e }));
-(async () => { await loadEnabledTabs(); await loadHosted(); connect(); })();
+(async () => { await loadEnabledTabs(); await loadHosted(); void resume(); })();
 // A hosted browser's runner writes its settings once Chromium is up: connect with them right away.
 chrome.storage.onChanged.addListener((ch, area) => { if (area === "local" && ch[HOSTED_KEY]?.newValue === true) { disconnect(); connect(); } });
-chrome.runtime.onStartup?.addListener(() => connect());
+chrome.runtime.onStartup?.addListener(() => resume());
 // MV3 service workers sleep; an alarm wakes it to reconnect if the socket dropped.
 chrome.alarms.create("pilot-keepalive", { periodInMinutes: 1 });
-chrome.alarms.onAlarm.addListener(() => { if (!manualClose && state === "disconnected") connect(); });
+chrome.alarms.onAlarm.addListener(() => { if (!manualClose && state === "disconnected") void resume(); });
 
 // Console hook in the page's MAIN world (static file; bundlers can't target that world).
 chrome.scripting.getRegisteredContentScripts({ ids: ["pilot-main-hook"] })
@@ -119,11 +128,11 @@ chrome.commands?.onCommand.addListener((command, tab) => {
 });
 
 /** Save a finished recording to Pilot as a workflow (REST, same API key). */
-async function saveRecording(name: string, steps: unknown[]) {
+async function saveRecording(name: string, steps: unknown[], once?: unknown) {
   const r = await fetch(`${httpBase(settings.serverUrl)}/api/v1/workflows`, {
-    method: "POST", headers: { authorization: `Bearer ${settings.apiKey}`, "content-type": "application/json" },
-    body: JSON.stringify({ name, steps: steps.map(({ at: _at, ...s }: any) => s) }),
-  });
+    method: "POST", headers: { authorization: `Bearer ${settings.apiKey}`, "content-type": "application/json", ...(once ? { "idempotency-key": String(once) } : {}) },
+    body: JSON.stringify({ name, steps }), signal: AbortSignal.timeout(60_000),
+  }).catch(() => { throw new Error("Not saved: no answer from Pilot. Try again."); });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j?.error?.message ?? `HTTP ${r.status}`);
   return j.workflow;
@@ -143,6 +152,7 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
 const PANEL_TOOLS = ["page.extractText", "page.extractLinks", "page.extractForms", "page.extractTables", "page.extractMetadata", "tabs.captureVisible", "console.getRecent", "console.clearRecent"];
 async function activeTab() { const [t] = await chrome.tabs.query({ active: true, currentWindow: true }); return t; }
 async function ui(req: any): Promise<{ ok: boolean; data?: unknown; error?: string }> {
+  if (["connect", "saveSettings", "addProfile", "switchProfile", "deleteProfile"].includes(req?.kind)) await setOff(false);
   switch (req?.kind) {
     case "getStatus": settings = settings ?? await getSettings(); return { ok: true, data: status() };
     case "getSettings": return { ok: true, data: await getSettings() };
@@ -166,26 +176,27 @@ async function ui(req: any): Promise<{ ok: boolean; data?: unknown; error?: stri
       const t = await chrome.tabs.get(Number(req.tabId)).catch(() => null);
       return { ok: true, data: t ? { id: t.id, url: t.url, title: t.title, enabled: t.id ? isTabEnabled(t.id) : false, recording: t.id ? recordings.has(t.id) : false } : null };
     }
-    case "disconnect": disconnect(); return { ok: true, data: status() };
+    case "disconnect": await setOff(true); disconnect(); return { ok: true, data: status() };
     case "getActiveTab": { const t = req.windowId != null ? (await chrome.tabs.query({ active: true, windowId: req.windowId }))[0] : await activeTab(); return { ok: true, data: t ? { id: t.id, url: t.url, title: t.title, enabled: t.id ? isTabEnabled(t.id) : false, recording: t.id ? recordings.has(t.id) : false } : null }; }
     case "setTabEnabled": await setTabEnabled(req.tabId, req.enabled); emit(); return { ok: true };
     case "startRecording": {
       const t = await activeTab();
-      const r = await dispatchCommand({ id: `local_${Date.now()}`, type: "page.startRecorder", target: { tabId: t?.id } });
+      const r = await dispatchCommand({ id: `local_${Date.now()}`, type: "page.startRecorder", target: { tabId: t?.id } }, true);
       return r.ok ? { ok: true } : { ok: false, error: r.error?.message };
     }
     case "stopRecording": {
       const t = await activeTab();
-      const r = await dispatchCommand({ id: `local_${Date.now()}`, type: "page.stopRecorder", target: { tabId: t?.id } });
+      const r = await dispatchCommand({ id: `local_${Date.now()}`, type: "page.stopRecorder", target: { tabId: t?.id } }, true);
       if (!r.ok) return { ok: false, error: r.error?.message };
       const steps = (r.result as any)?.steps ?? [];
       if (!steps.length) return { ok: false, error: "Nothing was recorded." };
-      return { ok: true, data: { steps: steps.map(({ at: _at, ...s }: any) => s) } }; // reviewed in the popup, then saveRecording
+      await chrome.storage.session.set({ [REVIEW]: { steps } }); // Chrome closes the popup at the next click elsewhere
+      return { ok: true, data: { steps } }; // reviewed in the popup, then saveRecording; `at` goes along: Pilot tells by it which click was only an Enter
     }
     case "saveRecording": {
       const steps = Array.isArray(req.steps) ? req.steps : [];
       if (!steps.length) return { ok: false, error: "Keep at least one step." };
-      return { ok: true, data: await saveRecording(String(req.name || "Recorded workflow"), steps) };
+      return { ok: true, data: await saveRecording(String(req.name || "Recorded workflow"), steps, req.once) };
     }
     default: return { ok: false, error: "unknown request" };
   }

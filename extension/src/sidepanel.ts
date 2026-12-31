@@ -1,13 +1,13 @@
 // Side panel: chat with the agent about the tab you're on, next to it. Signs in with the extension's own key (pilot:connect),
 // which the API lets drive only this browser. Each tab has its own conversation (chrome.storage.session, gone when the tab
 // closes); a run streams its steps (GET /api/v1/agent/stream, falling back to polling) and pauses for Approve/Reject.
-import { markdown, parseSSE, slashMatches, stepLabel, type Block, type Inline } from "./panelText";
+import { markdown, parseSSE, promptName, sayIn, slashMatches, stepLabel, type Block, type Inline } from "./panelText";
 export {};
 
 type Item =
   | { k: "user"; text: string } | { k: "assistant"; text: string } | { k: "status"; text: string }
   | { k: "step"; tool: string; args: Record<string, unknown>; ok: boolean; summary: string }
-  | { k: "approval"; runId: string; text: string; actions: { name: string; args: Record<string, unknown> }[]; resolved?: "approved" | "rejected" }
+  | { k: "approval"; runId: string; ask?: number; text: string; actions: { name: string; args: Record<string, unknown> }[]; resolved?: "approved" | "rejected" }
   | { k: "done"; text: string; runId: string } | { k: "error"; text: string; link?: string };
 type Convo = { items: Item[]; history: { role: "user" | "assistant"; content: string }[]; runId?: string; since: number; lastRunId?: string; usage?: string };
 
@@ -15,14 +15,14 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 const ask = (m: object): Promise<any> => chrome.runtime.sendMessage(m);
 const key = (tab: number) => `pilot:chat:${tab}`;
 let auth: { base: string; apiKey: string; profile?: string } = { base: "", apiKey: "" };
-let windowId: number | undefined, tabId: number | undefined;
+let browserId: string | undefined, windowId: number | undefined, tabId: number | undefined;
 let prompts: { name: string; text: string }[] = [];
 let picked: { selector: string; tag: string; innerText: string } | null = null;
 const following = new Map<string, AbortController>(); // runId → its stream
 
-async function api(method: string, path: string, body?: unknown) {
-  const r = await fetch(`${auth.base}/api/v1${path}`, { method, headers: { authorization: `Bearer ${auth.apiKey}`, "content-type": "application/json", accept: "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body) });
+async function api(method: string, path: string, body?: unknown, once?: string) {
+  const r = await fetch(`${auth.base}/api/v1${path}`, { method, headers: { authorization: `Bearer ${auth.apiKey}`, "content-type": "application/json", accept: "application/json", ...(once ? { "idempotency-key": once } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(60_000) }).catch(() => { throw new Error("No answer from Pilot. Check your connection and try again."); });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(j?.error?.message ?? `Pilot answered ${r.status}`), { status: r.status, upgrade: j?.error?.details?.upgradeUrl });
   return j;
@@ -42,8 +42,8 @@ function inlineNodes(parts: Inline[], into: HTMLElement) {
   for (const p of parts) {
     if (p.t === "text") into.append(p.v);
     else if (p.t === "code") { const c = document.createElement("code"); c.textContent = p.v; into.append(c); }
-    else if (p.t === "b") { const b = document.createElement("b"); b.textContent = p.v; into.append(b); }
-    else { const a = document.createElement("a"); a.href = p.href; a.target = "_blank"; a.rel = "noopener"; a.textContent = p.v; into.append(a); }
+    else if ("href" in p) { const a = document.createElement("a"); a.href = p.href; a.target = "_blank"; a.rel = "noopener"; a.textContent = p.v; into.append(a); }
+    else { const b = document.createElement(p.t); b.textContent = p.v; into.append(b); }
   }
 }
 function mdNodes(text: string, into: HTMLElement) {
@@ -64,7 +64,7 @@ function render(c: Convo) {
     else if (it.k === "assistant" || it.k === "done") { d = el(`msg agent${it.k === "done" ? " final" : ""}`); mdNodes(it.text, d); }
     else if (it.k === "status") d = el("msg status small muted", it.text);
     else if (it.k === "step") { d = el(`msg step small${it.ok ? "" : " bad"}`); d.dataset.tool = it.tool; d.append(($(it.ok ? "ic-ok" : "ic-bad") as unknown as HTMLTemplateElement).content.cloneNode(true), ` ${stepLabel(it.tool, it.args)}`);
-      if (!it.ok && it.summary) { const s = el("muted", it.summary.slice(0, 200)); d.append(s); } }
+      if (!it.ok && it.summary) { const s = el("muted", it.summary.replace(/^[A-Z_]+: /, "").slice(0, 200)); d.append(s); } }
     else if (it.k === "error") { d = el("msg error small", it.text); if (it.link) { const a = document.createElement("a"); a.href = it.link; a.target = "_blank"; a.textContent = " See plans"; d.append(a); } }
     else { // approval
       d = el("msg approval");
@@ -79,7 +79,9 @@ function render(c: Convo) {
           ok.disabled = no.disabled = true;
           const tab = tabId!;
           await update(tab, (cc) => { const x = cc.items.find((i) => i === it || (i.k === "approval" && i.runId === it.runId && !i.resolved)) as any; if (x) x.resolved = yes ? "approved" : "rejected"; });
-          await api("POST", "/agent/approve", { runId: it.runId, approve: yes }).catch((e) => update(tab, (cc) => cc.items.push({ k: "error", text: e.message })));
+          await api("POST", "/agent/approve", { runId: it.runId, approve: yes, ask: it.ask }).catch((e) => update(tab, (cc) => { // not answered: it can be pressed again
+            const x = cc.items.findLast((i) => i.k === "approval" && i.runId === it.runId) as any; if (x && cc.runId === it.runId) x.resolved = undefined;
+            cc.items.push({ k: "error", text: e.message }); }));
         };
         ok.onclick = act(true); no.onclick = act(false); row.append(ok, no); d.append(row);
       }
@@ -88,7 +90,7 @@ function render(c: Convo) {
   }
   chat.scrollTop = chat.scrollHeight;
   const live = !!c.runId;
-  $("stop").hidden = !live; $<HTMLButtonElement>("send").disabled = live;
+  $("stop").hidden = !live; $<HTMLButtonElement>("send").disabled = live || starting.has(tabId!);
   $("usage").textContent = c.usage ?? "";
   const rl = $<HTMLAnchorElement>("runLink"); rl.hidden = !c.lastRunId; if (c.lastRunId) rl.href = `${auth.base}/runs/${c.lastRunId}`;
 }
@@ -100,13 +102,14 @@ function apply(tab: number, out: any) {
       if (e.type === "assistant" && e.text) c.items.push({ k: "assistant", text: e.text });
       else if (e.type === "tool") c.items.push({ k: "step", tool: e.tool, args: e.args ?? {}, ok: !!e.ok, summary: e.resultSummary ?? "" });
       else if (e.type === "status") c.items.push({ k: "status", text: e.note });
-      else if (e.type === "awaiting_approval") c.items.push({ k: "approval", runId: out.runId, text: e.assistantText ?? "", actions: e.pendingActions ?? [] });
-      else if (e.type === "done") { c.items.push({ k: "done", text: e.answer || "Done.", runId: out.runId }); c.history.push({ role: "assistant", content: String(e.answer ?? "").slice(0, 8000) }); }
+      else if (e.type === "awaiting_approval") c.items.push({ k: "approval", runId: out.runId, ask: e.ask, text: e.assistantText ?? "", actions: e.pendingActions ?? [] });
+      else if (e.type === "done") { const last = c.items.at(-1); if (last?.k === "assistant" && last.text === e.answer) c.items.pop(); // the same words
+        c.items.push({ k: "done", text: e.answer || "Done.", runId: out.runId }); c.history.push({ role: "assistant", content: String(e.answer ?? "").slice(0, 8000) }); }
       else if (e.type === "error") c.items.push({ k: "error", text: `${e.message}` });
     }
     c.since = out.cursor ?? c.since;
     const u = out.usage ?? {};
-    c.usage = [u.totalTokens ? `${u.totalTokens} tokens` : "", u.aiCredits != null ? `${u.aiCredits} credits` : "", out.model ?? ""].filter(Boolean).join(" · ");
+    c.usage = [u.totalTokens ? `${u.totalTokens.toLocaleString()} tokens` : "", u.aiCredits != null ? `${u.aiCredits.toLocaleString()} credits` : "", String(out.model ?? "").replace(/^.*\//, "")].filter(Boolean).join(" · ");
     if (out.status === "done" || out.status === "error") { if (c.runId === out.runId) c.runId = undefined; }
   });
 }
@@ -123,7 +126,8 @@ async function follow(tab: number, runId: string, since: number) {
       const rd = r.body.pipeThrough(new TextDecoderStream()).getReader();
       let buf = "";
       for (;;) {
-        const { value, done } = await rd.read();
+        let quiet: ReturnType<typeof setTimeout> | undefined; // the server says something at least every 20 seconds: a line gone dead ends here, and polling goes on
+        const { value, done } = await Promise.race([rd.read(), new Promise<never>((_, no) => { quiet = setTimeout(() => no(new Error("quiet")), 60_000); })]).finally(() => clearTimeout(quiet));
         if (done) break;
         const p = parseSSE(buf + value); buf = p.rest;
         for (const m of p.events) {
@@ -144,26 +148,39 @@ async function follow(tab: number, runId: string, since: number) {
   } finally { following.delete(runId); }
 }
 
+const starting = new Set<number>(); // tabs whose run is being asked for
+const asked = new Map<string, string>(); // a run asked for again after a lost answer is still one run: what was asked → its key
+/** Turns this tab's control on; the box is the open tab's, which may be another one by then. */
+async function control(tab: number) {
+  if ($<HTMLInputElement>("control").checked) return;
+  await ask({ kind: "setTabEnabled", tabId: tab, enabled: true });
+  if (tab === tabId) $<HTMLInputElement>("control").checked = true;
+}
 async function send(text: string) {
-  const tab = tabId; if (tab === undefined || !text.trim()) return;
-  if (!$<HTMLInputElement>("control").checked) { await ask({ kind: "setTabEnabled", tabId: tab, enabled: true }); $<HTMLInputElement>("control").checked = true; }
-  const c = await load(tab);
-  const ctx = picked ? `[Selected element: ${picked.selector} (<${picked.tag}> "${picked.innerText.slice(0, 80)}")]\n\n` : "";
-  $<HTMLButtonElement>("send").disabled = true;
+  const tab = tabId, btn = $<HTMLButtonElement>("send"); if (tab === undefined || !text.trim() || btn.disabled) return; // Enter works without the button: twice, or while a run is on, would be a second run
+  btn.disabled = true; starting.add(tab);
+  const el = picked, ctx = el ? `[Selected element: ${el.selector} (<${el.tag}> "${el.innerText.slice(0, 80)}")]\n\n` : "";
   try {
-    const r = await api("POST", "/agent/run", { tabId: tab, prompt: ctx + text, mode: $<HTMLSelectElement>("mode").value, attachScreenshot: $<HTMLInputElement>("shot").checked, history: c.history.slice(-12) });
-    $<HTMLTextAreaElement>("prompt").value = ""; picked = null; $("picked").hidden = true;
+    await control(tab);
+    const c = await load(tab);
+    const body = { browserId, tabId: tab, prompt: ctx + text, mode: $<HTMLSelectElement>("mode").value, attachScreenshot: $<HTMLInputElement>("shot").checked, history: c.history.slice(-12) }, same = JSON.stringify(body);
+    if (!asked.has(same)) asked.set(same, crypto.randomUUID());
+    const r = await api("POST", "/agent/run", body, asked.get(same)); asked.delete(same);
+    const ta = $<HTMLTextAreaElement>("prompt"); if (ta.value.trim() === text) ta.value = "";
+    if (picked === el) { picked = null; $("picked").hidden = true; }
     await update(tab, (cc) => { cc.items.push({ k: "user", text }); cc.history.push({ role: "user", content: (ctx + text).slice(0, 8000) }); cc.runId = r.runId; cc.lastRunId = r.runId; cc.since = 0; });
     void follow(tab, r.runId, 0);
   } catch (e: any) {
     await update(tab, (cc) => { cc.items.push({ k: "user", text }, { k: "error", text: e.message, link: typeof e.upgrade === "string" && e.upgrade.startsWith("https://") ? e.upgrade : undefined }); });
-  } finally { $<HTMLButtonElement>("send").disabled = false; }
+  } finally { starting.delete(tab); if (tabId === tab) btn.disabled = !!(await load(tab)).runId; }
 }
 
 // ---------------- tab, status, prompts ----------------
 async function showTab(id: number | undefined) {
+  if (id !== tabId) { picked = null; $("picked").hidden = true; } // an element of the tab before
   tabId = id;
   const t = id === undefined ? null : (await ask({ kind: "getTab", tabId: id })).data;
+  if (id !== tabId) return; // another tab was opened meanwhile: its own call shows it
   $("tabTitle").textContent = t?.title || (t ? "Untitled tab" : "No tab");
   $("tabUrl").textContent = t?.url ?? "";
   $<HTMLInputElement>("control").checked = !!t?.enabled;
@@ -172,22 +189,25 @@ async function showTab(id: number | undefined) {
   $("toolEl").hidden = true; $("toolOut").hidden = true; $<HTMLImageElement>("toolShot").hidden = true; $("toolInfo").textContent = ""; $("toolCopy").hidden = true;
   con = []; renderConsole(); if (view === "console" || t?.enabled) void loadConsole();
   const c = await load(id);
-  render(c);
+  if (id === tabId) render(c);
   if (c.runId) void follow(id, c.runId, c.since);
 }
 function showStatus(s: any) {
+  browserId = s.browserId;
   $("state").textContent = s.state; $("state").className = `badge ${s.state === "connected" ? "on" : ""}`;
-  $("err").hidden = !s.lastError; $("err").textContent = s.lastError ?? "";
+  $("err").hidden = !s.lastError; sayIn($("err"), s.lastError ?? "");
 }
 async function whoami() {
-  auth = (await ask({ kind: "panelAuth" })).data;
+  const mine = auth = (await ask({ kind: "panelAuth" })).data;
   $("setup").hidden = !!auth.apiKey;
   if (!auth.apiKey) { $("who").textContent = ""; return; }
   try {
     const w = await api("GET", "/whoami");
+    if (mine !== auth) return; // another profile by now
     $("who").textContent = [w.email ?? w.user, w.orgHandle ? `@${w.orgHandle}` : "", auth.profile && auth.profile !== "Pilot" ? `(${auth.profile})` : ""].filter(Boolean).join(" ");
-    prompts = (await api("GET", "/prompts")).data ?? [];
-  } catch (e: any) { $("who").textContent = e.status === 401 ? "The extension's key doesn't work. Check the options." : `Couldn't reach Pilot: ${e.message}`; }
+    const got = (await api("GET", "/prompts")).data ?? [];
+    if (mine === auth) prompts = got;
+  } catch (e: any) { if (mine === auth) $("who").textContent = e.status === 401 ? "The extension's key doesn't work. Check the options." : `Couldn't reach Pilot: ${e.message}`; }
 }
 function slash() {
   const sl = $("slash"), v = $<HTMLTextAreaElement>("prompt").value, m = slashMatches(v, prompts);
@@ -202,11 +222,15 @@ function slash() {
   if (!m.length) sl.append(el("small muted", prompts.length ? `No saved prompt matches ${v}` : "No saved prompts yet: write one and press Save /"));
   sl.hidden = false;
 }
-async function prefill(p: { text: string; tabId: number | null } | undefined) {
-  if (!p) return;
+let prefilled = 0; // an opening panel can get the same question twice, from storage and as a message
+/** What "Ask Pilot about…" brings goes below what is typed already. */
+async function prefill(p: { text: string; tabId: number | null; at: number } | undefined) {
+  if (!p || p.at === prefilled) return;
+  prefilled = p.at;
   await chrome.storage.session.remove("pilot:prefill");
   if (p.tabId != null && p.tabId !== tabId) await showTab(p.tabId);
-  const ta = $<HTMLTextAreaElement>("prompt"); ta.value = p.text; ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+  const ta = $<HTMLTextAreaElement>("prompt"), typed = ta.value.trimEnd();
+  ta.value = typed ? `${typed}\n\n${p.text}` : p.text; ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); ta.scrollTop = ta.scrollHeight; slash();
 }
 
 // ---------------- views: Chat, Tools, Console ----------------
@@ -217,14 +241,14 @@ function showView(v: string) {
   for (const id of ["chat", "tools", "console"]) $(`v-${id}`).hidden = id !== v;
   if (v === "console") void loadConsole();
 }
-async function ensureControl() {
-  if (tabId === undefined) return false;
-  if (!$<HTMLInputElement>("control").checked) { await ask({ kind: "setTabEnabled", tabId, enabled: true }); $<HTMLInputElement>("control").checked = true; }
-  return true;
-}
-async function tool(type: string, payload?: object) {
-  if (!(await ensureControl())) return null;
-  const r = await ask({ kind: "panelTool", tabId, type, payload });
+let tools = 0;
+/** The answer, or null: refused, or the person opened another tab or pressed another tool since. */
+async function tool(type: string) {
+  const tab = tabId, n = ++tools;
+  if (tab === undefined) return null;
+  await control(tab);
+  const r = await ask({ kind: "panelTool", tabId: tab, type });
+  if (tab !== tabId || n !== tools) return null;
   if (!r.ok) { $("toolInfo").textContent = r.error ?? "That didn't work on this page."; return null; }
   return r.data;
 }
@@ -256,8 +280,9 @@ function renderConsole() {
   list.lastElementChild?.scrollIntoView({ block: "end" });
 }
 async function loadConsole() {
-  if (tabId === undefined) return;
-  const r = await ask({ kind: "panelTool", tabId, type: "console.getRecent" }).catch(() => null);
+  const tab = tabId; if (tab === undefined) return;
+  const r = await ask({ kind: "panelTool", tabId: tab, type: "console.getRecent" }).catch(() => null);
+  if (tab !== tabId) return;
   con = r?.ok ? (r.data?.events ?? []) : []; renderConsole();
   $("conEmpty").textContent = r?.ok ? "No console messages for this tab yet." : "Turn on “Pilot may read and act on this tab” to see its console.";
 }
@@ -273,30 +298,49 @@ $("toolPick").onclick = () => $("pick").click();
 $("toolAsk").onclick = () => { showView("chat"); $("prompt").focus(); };
 $("conErrors").addEventListener("change", renderConsole);
 $("conRefresh").onclick = () => void loadConsole();
-$("conClear").onclick = async () => { if (tabId !== undefined) await ask({ kind: "panelTool", tabId, type: "console.clearRecent" }); con = []; renderConsole(); };
+$("conClear").onclick = async () => { const tab = tabId; if (tab !== undefined) await ask({ kind: "panelTool", tabId: tab, type: "console.clearRecent" }); if (tab === tabId) { con = []; renderConsole(); } };
 $("composer").addEventListener("submit", (e) => { e.preventDefault(); void send($<HTMLTextAreaElement>("prompt").value.trim()); });
 $("prompt").addEventListener("input", slash);
 $("prompt").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $<HTMLFormElement>("composer").requestSubmit(); } if (e.key === "Escape") $("slash").hidden = true; });
-$("stop").onclick = async () => { const c = tabId !== undefined ? await load(tabId) : null; if (c?.runId) await api("POST", "/agent/stop", { runId: c.runId }).catch(() => {}); };
-$("newChat").onclick = async () => { if (tabId === undefined) return; const c = await load(tabId); if (c.runId) return; await save(tabId, { items: [], history: [], since: 0 }); };
+$("stop").onclick = async () => { const tab = tabId, c = tab !== undefined ? await load(tab) : null; if (c?.runId) await api("POST", "/agent/stop", { runId: c.runId }).catch((e) => update(tab!, (cc) => { cc.items.push({ k: "error", text: `Not stopped. ${e.message}` }); })); };
+$("newChat").onclick = () => { if (tabId !== undefined && !starting.has(tabId)) void update(tabId, (c) => { if (!c.runId) Object.assign(c, { items: [], history: [], since: 0, lastRunId: undefined, usage: undefined }); }); };
 $("control").addEventListener("change", () => { if (tabId !== undefined) void ask({ kind: "setTabEnabled", tabId, enabled: $<HTMLInputElement>("control").checked }); });
 $("pick").onclick = async () => {
-  if (tabId === undefined) return;
-  if (!$<HTMLInputElement>("control").checked) { await ask({ kind: "setTabEnabled", tabId, enabled: true }); $<HTMLInputElement>("control").checked = true; }
-  const r = await ask({ kind: "pickElement", tabId });
+  const tab = tabId; if (tab === undefined) return;
+  await control(tab);
+  const r = await ask({ kind: "pickElement", tabId: tab });
+  if (tab !== tabId) return;
   if (!r.ok) { $("err").hidden = false; $("err").textContent = r.error ?? "Couldn't start the picker on this page."; return; }
   $("pick").textContent = "Picking…";
 };
 $("unpick").onclick = () => { picked = null; $("picked").hidden = true; };
-$("savePrompt").onclick = () => { if (!$<HTMLTextAreaElement>("prompt").value.trim() || $<HTMLTextAreaElement>("prompt").value.startsWith("/")) return; $("saveRow").hidden = false; $("promptName").focus(); };
-$("savePromptCancel").onclick = () => { $("saveRow").hidden = true; };
+$("savePrompt").onclick = () => { if (!$<HTMLTextAreaElement>("prompt").value.trim() || $<HTMLTextAreaElement>("prompt").value.startsWith("/")) return; askedFor(""); $("saveRow").hidden = false; $("promptName").focus(); };
+$("savePromptCancel").onclick = () => { askedFor(""); $("saveRow").hidden = true; };
+/** The name whose text the next press replaces: the first press on a taken name only says so. */
+let replacing = "";
+function askedFor(name: string) { replacing = name; $("savePromptOk").textContent = name ? "Replace" : "Save"; if (!name) $("usage").textContent = ""; }
+$("promptName").addEventListener("input", () => { if (replacing) askedFor(""); });
+async function putPrompt(name: string, text: string) {
+  const p = await api("POST", "/prompts", { name, text });
+  prompts = [...prompts.filter((x) => x.name !== p.name), p].sort((a, b) => a.name.localeCompare(b.name));
+  return p as { name: string; replaced?: string | null };
+}
 $("savePromptOk").onclick = async () => {
+  const ok = $<HTMLButtonElement>("savePromptOk"), name = promptName($<HTMLInputElement>("promptName").value), text = $<HTMLTextAreaElement>("prompt").value.trim();
+  ok.disabled = true;
   try {
-    const p = await api("POST", "/prompts", { name: $<HTMLInputElement>("promptName").value, text: $<HTMLTextAreaElement>("prompt").value });
-    prompts = [...prompts.filter((x) => x.name !== p.name), p].sort((a, b) => a.name.localeCompare(b.name));
-    $("saveRow").hidden = true; $<HTMLInputElement>("promptName").value = "";
+    prompts = (await api("GET", "/prompts")).data ?? prompts; // saved on another computer meanwhile
+    const old = prompts.find((x) => x.name === name);
+    if (old && old.text !== text && replacing !== name) { askedFor(name); $("usage").textContent = `You have a prompt /${name} already. Replace its text?`; return; }
+    const p = await putPrompt(name, text);
+    askedFor(""); $("saveRow").hidden = true; $<HTMLInputElement>("promptName").value = "";
     $("usage").textContent = `Saved as /${p.name}`;
+    if (p.replaced == null) return;
+    const undo = document.createElement("button"); undo.type = "button"; undo.className = "link"; undo.textContent = "Undo";
+    undo.onclick = async () => { undo.disabled = true; try { await putPrompt(p.name, p.replaced!); $("usage").textContent = `/${p.name} has its earlier text again`; } catch (e: any) { $("usage").textContent = e.message; } };
+    $("usage").append(" ", undo);
   } catch (e: any) { $("usage").textContent = e.message; }
+  finally { ok.disabled = false; }
 };
 chrome.runtime.onMessage.addListener((m: any, sender) => {
   if (m?.kind === "status") showStatus(m.status);

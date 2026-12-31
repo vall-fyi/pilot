@@ -37,15 +37,19 @@ export function setValue(selector: string, value?: string, checked?: boolean) {
   const el = find(selector);
   refuseIfPassword(el);
   if (el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio")) {
-    el.checked = checked ?? /^(true|on|yes|1)$/i.test(String(value ?? ""));
-    el.dispatchEvent(new Event("input", { bubbles: true }));
-    el.dispatchEvent(new Event("change", { bubbles: true }));
+    const want = checked ?? /^(true|on|yes|1)$/i.test(String(value ?? ""));
+    if (el.checked !== want) el.click(); // frameworks hear a box by its click, not by input or change
+    if (el.checked !== want && !el.disabled) { // a radio doesn't come off by a click
+      el.checked = want;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    }
     return { set: selector, checked: el.checked };
   }
   if (el instanceof HTMLSelectElement) {
     const v = String(value ?? "");
     const opt = [...el.options].find((o) => o.value === v || o.text.trim() === v || o.text.trim().toLowerCase() === v.toLowerCase());
-    if (!opt) throw Object.assign(new Error(`No <option> matching "${v}"`), { code: "TAB_NOT_FOUND" });
+    if (!opt) throw Object.assign(new Error(`No <option> matching "${v}"`), { code: "TAB_NOT_FOUND" }); // option-ok: words of an error
     el.value = opt.value;
     el.dispatchEvent(new Event("input", { bubbles: true }));
     el.dispatchEvent(new Event("change", { bubbles: true }));
@@ -90,10 +94,15 @@ export function pressKey(selector: string | undefined, key: string) {
   const el = selector ? find(selector) : (document.activeElement as HTMLElement) ?? document.body;
   const keydownAllowed = el.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
   for (const t of ["keypress", "keyup"]) el.dispatchEvent(new KeyboardEvent(t, { key, bubbles: true, cancelable: true }));
-  // Synthetic key events never trigger native behavior (they're untrusted), so emulate the
-  // one that matters: Enter submits the surrounding form — unless a handler preventDefault'd.
+  // Synthetic key events never trigger native behavior (they're untrusted), so emulate what Enter does, unless a handler
+  // preventDefault'd: a new line in a text area, a press of a button or link, else it submits the surrounding form.
   let submitted = false;
   if (key === "Enter" && keydownAllowed) {
+    if (el instanceof HTMLTextAreaElement) {
+      if (!el.readOnly && !el.disabled) { el.setRangeText("\n", el.selectionStart, el.selectionEnd, "end"); el.dispatchEvent(new Event("input", { bubbles: true })); }
+      return { pressed: key, submittedForm: false };
+    }
+    if (el.matches("button, a[href], summary, input[type=submit], input[type=button], input[type=reset], input[type=image]")) { el.click(); return { pressed: key, submittedForm: false }; }
     const form = (el as HTMLInputElement).form ?? el.closest?.("form");
     if (form) { form.requestSubmit(); submitted = true; }
   }

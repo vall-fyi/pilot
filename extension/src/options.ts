@@ -1,5 +1,5 @@
 // Options: connection profiles (server + key + browser name each), flags. Saving reconnects.
-export {};
+import { sayIn } from "./panelText";
 const $ = (id: string) => document.getElementById(id) as HTMLInputElement;
 const FIELDS = ["apiKey", "browserName", "serverUrl"] as const;
 const FLAGS = ["trustedInput", "enableDebugger", "notifications"] as const;
@@ -28,7 +28,7 @@ document.getElementById("f")!.addEventListener("submit", async (e) => {
   document.getElementById("saved")!.textContent = "Saved. Connecting…";
   setTimeout(async () => {
     const s = (await ask({ kind: "getStatus" })).data;
-    document.getElementById("saved")!.textContent = s.state === "connected" ? "Connected." : s.lastError ?? s.state;
+    sayIn(document.getElementById("saved")!, s.state === "connected" ? "Connected." : s.lastError ?? s.state);
   }, 1500);
 });
 load();

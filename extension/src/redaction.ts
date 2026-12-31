@@ -5,29 +5,36 @@ const SENSITIVE = [
   "private_key", "csrf", "token",
 ];
 
-const isSensitiveKey = (key: string) => {
-  const k = key.toLowerCase();
-  return SENSITIVE.some((s) => k.includes(s));
-};
+const bare = (s: string) => s.toLowerCase().replace(/[-_]/g, "");
+/** apiKey, api-key and API_KEY are one name. */
+const isSensitiveKey = (key: string) => { const k = bare(key); return SENSITIVE.some((s) => k.includes(bare(s))); };
 
+// A JWT, looked for from the start of a run of its characters, and only when two more follow: trying every "eyJ" in 100 KB of page text took over a second.
+const JWT = /(?<![\w-])(?=[\w-]+\.[\w-]{8,}\.[\w-])([\w-]*?)\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]+/g;
 // Secret-shaped substrings inside free text (page text, console messages, stack traces).
 const VALUE_PATTERNS = [
   /\bBearer\s+[A-Za-z0-9\-._~+/]{8,}=*/g,
-  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+/g, // JWT
+  JWT,
   /\bsk-[A-Za-z0-9_-]{16,}\b/g, // common API-key shape
+  /\b(?:vk|sk|rk)_(?:live|test)_[A-Za-z0-9_-]{8,}/g,
+  /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,})/g,
+  /-----BEGIN [A-Z ]{0,30}PRIVATE KEY-----(?:(?!-----)[^])*(?:-----END [A-Z ]{0,30}PRIVATE KEY-----)?/g,
 ];
+// The name may have something in front (client_secret, DB_PASSWORD) and be quoted, as in JSON. The value: a whole Authorization or Cookie header,
+// something in quotes, or one word.
 const KV_PATTERN = new RegExp(
-  `\\b(${SENSITIVE.map((s) => s.replace(/[-_]/g, "[-_]?")).join("|")})\\b(\\s*[:=]\\s*)("[^"]*"|'[^']*'|[^\\s"'\`,;&)}\\]]+)`,
-  "gi",
+  `(${SENSITIVE.map((s) => s.replace(/[-_]/g, "[-_]?")).join("|")})((?:[-_]?(?:access[-_]?)?key)?\\b(?:\\\\*["'])?\\s*[:=]\\s*)` +
+  `(\\[REDACTED\\]|\\\\+"[^"\\\\]*\\\\+"|"(?:[^"\\\\]|\\\\.)*"|'(?:[^'\\\\]|\\\\.)*'|(?:Basic|Digest|Bearer|Token|Negotiate)\\s+[^\\s"'\`,;)}\\]]+` +
+  `|[^\\s"'\`=,;&)}\\]]+=[^\\s"'\`;&]*(?:;\\s*[^\\s"'\`=;]+=[^\\s"'\`;]*)+|[^\\s"'\`,;&)}\\]]+)`,
+  "gis",
 );
 
 /** Scrub secret-shaped values embedded in a plain string. */
 export function redactText(input: string): string {
-  // Skip huge strings (base64 screenshots etc.): page text is capped well below this,
-  // and regex-scanning megabytes of base64 is O(n²)-ish — it once wedged the backend.
-  if (input.length > 100_000) return input;
+  // A picture as base64 has nothing to find, and megabytes of it take long: it once wedged the backend.
+  if (input.length > 100_000 && /^(?:data:[^,]{0,100},)?[A-Za-z0-9+/_-]{1000}/.test(input)) return input;
   let out = input;
-  for (const p of VALUE_PATTERNS) out = out.replace(p, "[REDACTED]");
+  for (const p of VALUE_PATTERNS) out = out.replace(p, p === JWT ? "$1[REDACTED]" : "[REDACTED]");
   return out.replace(KV_PATTERN, (_m, key, sep) => `${key}${sep}[REDACTED]`);
 }
 
